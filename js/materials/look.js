@@ -5,6 +5,7 @@ import { fillMats } from './fillMaterial.js';
 import { lineMats, applyLineColor } from './lineMaterial.js';
 import { syncGlass } from './glassMaterial.js';
 import { setFuelHighlight } from '../aircraft/fuelSystem.js';
+import { setApuHighlight } from '../aircraft/apu.js';
 import { pickables } from '../core/registry.js';
 
 export function refreshLook() {
@@ -27,6 +28,7 @@ export function setPartHighlight(part) {
     applyLineColor(m);
   }
   setFuelHighlight(part);
+  setApuHighlight(part);
   for (const o of pickables) {
     const p = o.userData.part;
     if (p !== 'ctHull' && p !== 'wingTank') continue;

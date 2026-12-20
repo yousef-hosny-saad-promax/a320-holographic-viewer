@@ -21,11 +21,11 @@ export class InfoPanel {
           <span class="info-badge">LIVE</span>
         </div>
         <h2>Hover a Component</h2>
-        <p>Move the cursor over any tank, booster pump, jet pump, valve, burst disc, pipe, or airframe part in the 3D view to inspect ATA references, ratings, power buses, and locations.</p>
+        <p>Move the cursor over any fuel tank, pump, valve, probe, sensor, magnetic level indicator, burst disc, pipe, or APU sub-assembly in the 3D view to inspect its role, ATA reference, FIN, power bus, and specifications.</p>
         <div class="info-keys">
-          <span><b>CLICK</b>Pin component specs</span>
-          <span><b>ESC</b>Release pinned part</span>
-          <span><b>DRAG</b>Orbit underneath aircraft</span>
+          <span><b>CLICK</b>Pin panel to scroll full details</span>
+          <span><b>ESC</b>Release pinned component</span>
+          <span><b>DRAG</b>Orbit freely beneath the aircraft</span>
         </div>
       </div>`;
   }
@@ -43,7 +43,19 @@ export class InfoPanel {
       const unpin = pinned ? `<button class="info-unpin" type="button">UNPIN</button>` : '';
       const meta = (fin || unpin) ? `<div class="info-meta">${fin}${unpin}</div>` : '';
       const summary = d.summary ? `<p class="info-summary">${d.summary}</p>` : '';
+      const role = d.role
+        ? `<div class="info-role-box">
+             <div class="info-role-label">Function &amp; Role</div>
+             <p class="info-role">${d.role}</p>
+           </div>`
+        : '';
       const rows = (d.rows ?? []).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
+      const specsBlock = rows
+        ? `<div class="info-section-label">Technical Specifications</div><table>${rows}</table>`
+        : '';
+      const hint = !pinned
+        ? `<div class="info-hint">Click component to pin &amp; scroll specs</div>`
+        : '';
       this.el.innerHTML = `
         <div class="info-head">
           <div class="info-kicker">${ata}</div>
@@ -52,8 +64,10 @@ export class InfoPanel {
         ${meta}
         <h2>${d.title}</h2>
         ${summary}
-        <table>${rows}</table>
-        ${d.note ? `<p class="note">${d.note}</p>` : ''}`;
+        ${role}
+        ${specsBlock}
+        ${d.note ? `<p class="note">${d.note}</p>` : ''}
+        ${hint}`;
       if (pinned) {
         const btn = this.el.querySelector('.info-unpin');
         btn?.addEventListener('click', (e) => {

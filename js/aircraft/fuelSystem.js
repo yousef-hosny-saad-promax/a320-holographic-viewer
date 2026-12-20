@@ -1,13 +1,14 @@
 // A320 fuel system for the glass view, built from the "Airframe Fuel System" training PDF
-// (a320-fuel-system). Every item sits at the location the PDF gives, referenced to wing ribs:
-//   Centre tank: L rib 1 -> R rib 1 | Inner cell: rib 1-15 | Outer cell: rib 15-22 | Vent surge tank: rib 22-26
-//   Collector box: rib 1-2 (both booster pumps, suction valve)   Engine LP valve: fwd of front spar, rib 8-9
-//   Refuel coupling: RH only, fwd face of front spar, rib 14-15   Refuel valves: front spar inboard of rib 15
-//   CT refuel valve, crossfeed valve, defuel/transfer valve, APU pump + APU LP valve: CWB rear spar
-//   Inter-cell transfer valves: 2 per wing on rib 15 (front + rear spar)   Jet pumps: 6 (2 CT FR42 rear spar, 4 outer cell rib 15-16)
-//   IDG recirculation: FRV -> return line enters wing bottom rib 7/8 -> holes either side of rib 16 -> pressure holding valve, rib 17
-//   Vent system, over-pressure protectors, NACA intake, drain valves (8)
-// Rib stations are interpolated through the known anchors (rib 1 root, rib 8.5 pylon, rib 15, 22, 26 tip).
+// (a320-fuel-system) and Lufthansa Technical Training Figure 2 Basic Schematic (A319/320, ATA 28-00).
+// Every component sits at its referenced rib/frame station:
+//   Centre tank: L rib 1 -> R rib 1 (FR36-FR42) | Inner cell: rib 1-15 | Outer cell: rib 15-22 | Vent surge tank: rib 22-26
+//   Collector box: rib 1-2 (both booster pumps, suction valve, 7x Rib 2 clack valves) | Engine LP valve: fwd of FS, rib 8-9
+//   Refuel coupling: RH standard (LH optional marker), fwd face FS, rib 14-15 | Refuel valves: FS inboard of rib 15
+//   CT refuel valve, crossfeed, defuel/transfer, APU pump + 7QC press. sw. + APU LP valve: CWB rear spar (FR42)
+//   Inter-cell transfer valves: 2 per wing on rib 15 | Jet pumps: 6 (2 CT FR42, 4 outer cell rib 15-16)
+//   IDG recirculation: FRV -> wing bottom rib 7/8 -> holes either side rib 16 -> PHV rib 17
+//   Venting, flame arrestor, NACA intake, over-pressure protectors, drain valves (8), gravity caps (2)
+//   Complete FQI/FLSS gauging legend: FQI probes, CIC, temp diode probes, cadensicon, L/H/O/U/F/I/T sensors, 11x MLIs.
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { reg, pickables } from '../core/registry.js';
@@ -30,6 +31,10 @@ const FAMILY = {
   valve:  { edge: 0xfff0b0, core: 0xc08a10, line: 0xffe58a },  // valves
   burst:  { edge: 0xff7ad8, core: 0x9a1e7a, line: 0xff9ae6 },  // over-pressure protectors / burst discs
   tank:   { edge: 0x7ce9ff, core: 0x1f6fd0, line: 0x5fb8d8 },  // tank boundaries
+  probe:  { edge: 0x55dcff, core: 0x0b5c82, line: 0x6ce8ff },  // FQI capacitance probes & CIC
+  sensor: { edge: 0xffe169, core: 0x9c6200, line: 0xffee99 },  // discrete FLSS sensors (L/H/O/U/F/I/T)
+  mli:    { edge: 0x5efcb8, core: 0x0d6b4d, line: 0x80ffd0 },  // manual magnetic level indicators (MLIs)
+  opt:    { edge: 0x60f0b0, core: 0x0e4430, line: 0x6dffa0 },  // optional LH refuel receptacle
 };
 const matCache = {};
 function mats(kind) {
@@ -57,6 +62,8 @@ function addWire(parent, geo, kind, part = 'fuel') {
   // Cache material per kind:part so hover highlights ONLY the hovered component type.
   const key = `${kind}:${part}`;
   if (!matCache[key]) {
+    const baseGain = kind === 'tank' ? 0.55 : kind === 'opt' ? 0.35 : (kind === 'probe' || kind === 'mli') ? 0.72 : 1.0;
+    const baseOpacity = kind === 'tank' ? 0.6 : kind === 'opt' ? 0.38 : (kind === 'probe' || kind === 'mli') ? 0.48 : 0.55;
     matCache[key] = {
       fill: new THREE.ShaderMaterial({
         vertexShader: laserVertex, fragmentShader: laserFragment,
@@ -64,20 +71,20 @@ function addWire(parent, geo, kind, part = 'fuel') {
           uTime: U.uTime,
           uEdge: { value: new THREE.Color(f.edge) },
           uCore: { value: new THREE.Color(f.core) },
-          uGain: { value: kind === 'tank' ? 0.55 : 1.0 },
+          uGain: { value: baseGain },
         },
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide, clipping: true,
       }),
       line: new THREE.LineBasicMaterial({
-        color: f.line, transparent: true, opacity: kind === 'tank' ? 0.6 : 0.5,
+        color: f.line, transparent: true, opacity: baseOpacity,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }),
     };
     matCache[key].fill.userData.part = part;
-    matCache[key].fill.userData.baseGain = kind === 'tank' ? 0.55 : 1.0;
+    matCache[key].fill.userData.baseGain = baseGain;
     matCache[key].line.userData.part = part;
-    matCache[key].line.userData.baseOpacity = kind === 'tank' ? 0.6 : 0.5;
+    matCache[key].line.userData.baseOpacity = baseOpacity;
   }
   const pm = matCache[key];
   const mesh = new THREE.Mesh(geo, pm.fill);
@@ -213,11 +220,57 @@ function refuelValve(parent, curve, target, dropY = 0.24, part = 'wingRefuelValv
   addWire(parent, new THREE.CylinderGeometry(0.015, 0.015, Math.max(0.02, dropY - 0.055), 6).translate(p.x, p.y - Math.max(0.02, dropY - 0.055) / 2 - 0.055, p.z), 'refuel', part);
 }
 function diffuser(parent, x, y, z, sign, part = 'refuelDiffuser') {
+  // Perforated diffuser cone with flow-dispersion bands (Figure 2 schematic).
   addWire(parent, new THREE.ConeGeometry(0.11, 0.26, 10).rotateZ(-sign * Math.PI / 2).translate(x * sign, y, z), 'refuel', part);
+  addWire(parent, new THREE.TorusGeometry(0.075, 0.008, 4, 12).rotateY(Math.PI / 2).translate((x - 0.03) * sign, y, z), 'refuel', part);
+  addWire(parent, new THREE.TorusGeometry(0.048, 0.007, 4, 12).rotateY(Math.PI / 2).translate((x + 0.05) * sign, y, z), 'refuel', part);
 }
 function smallDrain(parent, x, y, z, part = 'drainValve') {
   addWire(parent, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 8).translate(x, y - 0.08, z), 'valve', part);
   addWire(parent, new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10).translate(x, y - 0.17, z), 'valve', part);
+}
+/** Vertical capacitance FQI probe spanning y0 -> y1 strictly inside tank skin bounds. */
+function fqiProbeMesh(parent, x, yBot, yTop, z, mode = 'std') {
+  const h = Math.max(0.10, yTop - yBot);
+  const yc = (yBot + yTop) / 2;
+  const part = mode === 'cic' ? 'fqiCicProbe' : mode === 'temp' ? 'fqiTempProbe' : 'fqiProbe';
+  addWire(parent, new THREE.CylinderGeometry(0.018, 0.018, h, 7).translate(x, yc, z), 'probe', part);
+  addWire(parent, new THREE.CylinderGeometry(0.034, 0.034, 0.018, 8).translate(x, yTop - 0.015, z), 'probe', part);
+  addWire(parent, new THREE.CylinderGeometry(0.034, 0.034, 0.018, 8).translate(x, yBot + 0.015, z), 'probe', part);
+  if (mode === 'cic') {
+    // Bottom compensator sleeve (CIC)
+    addWire(parent, new THREE.CylinderGeometry(0.038, 0.038, Math.min(0.14, h * 0.32), 8).translate(x, yBot + Math.min(0.09, h * 0.22), z), 'sensor', part);
+    addWire(parent, new THREE.TorusGeometry(0.044, 0.008, 4, 10).rotateX(Math.PI / 2).translate(x, yBot + Math.min(0.09, h * 0.22), z), 'probe', part);
+  } else if (mode === 'temp') {
+    // Bottom temperature diode bulb
+    addWire(parent, new THREE.SphereGeometry(0.032, 8, 6).translate(x, yBot + 0.045, z), 'recirc', part);
+  }
+}
+/** Cadensicon fuel density sensor: square cage housing around cylindrical resonant core. */
+function cadensiconMesh(parent, x, y, z) {
+  addWire(parent, new THREE.BoxGeometry(0.11, 0.11, 0.11).translate(x, y, z), 'probe', 'cadensicon');
+  addWire(parent, new THREE.CylinderGeometry(0.034, 0.034, 0.09, 10).translate(x, y, z), 'sensor', 'cadensicon');
+}
+/** Discrete FLSS level / temperature sensor: slender stalk + distinct glowing head. */
+function discreteSensor(parent, x, yBase, yTip, z, kind, part, shape = 'sphere') {
+  const h = Math.max(0.05, Math.abs(yTip - yBase));
+  const mid = (yBase + yTip) / 2;
+  addWire(parent, new THREE.CylinderGeometry(0.010, 0.010, h, 5).translate(x, mid, z), kind, part);
+  if (shape === 'oct') {
+    addWire(parent, new THREE.OctahedronGeometry(0.038, 0).translate(x, yTip, z), kind, part);
+  } else if (shape === 'box') {
+    addWire(parent, new THREE.BoxGeometry(0.056, 0.048, 0.056).translate(x, yTip, z), kind, part);
+  } else {
+    addWire(parent, new THREE.SphereGeometry(0.034, 8, 6).translate(x, yTip, z), kind, part);
+  }
+}
+/** Manual Magnetic Level Indicator (MLI / dripstick) guide tube + flush bottom collar. */
+function mliStick(parent, x, yBot, yTop, z) {
+  const h = Math.max(0.12, yTop - yBot);
+  const yc = (yBot + yTop) / 2;
+  addWire(parent, new THREE.CylinderGeometry(0.016, 0.016, h, 7).translate(x, yc, z), 'mli', 'mliIndicator');
+  addWire(parent, new THREE.CylinderGeometry(0.048, 0.042, 0.032, 10).translate(x, yBot + 0.01, z), 'mli', 'mliIndicator');
+  addWire(parent, new THREE.TorusGeometry(0.036, 0.008, 4, 10).rotateX(Math.PI / 2).translate(x, lerp(yBot, yTop, 0.55), z), 'mli', 'mliIndicator');
 }
 
 /* ---------- tank outlines ---------- */
@@ -395,11 +448,13 @@ export function buildFuelSystem(root) {
     const fv = WP(R15 - 0.25, 0.40, 0.45);
     addWire(g, new THREE.SphereGeometry(0.072, 12, 8).translate(fv[0] * sign, fv[1], fv[2]), 'vent', 'floatVentValve');
     addWire(g, new THREE.CylinderGeometry(0.038, 0.038, 0.22, 8).rotateZ(Math.PI / 2).translate((fv[0] + 0.16) * sign, fv[1], fv[2]), 'vent', 'floatVentValve');
-    // NACA ram-air intake & vent protector (48QM/49QM): between ribs 22 and 23, bottom of VST (PDF p. 38-40)
+    // NACA ram-air intake & vent protector / flame arrestor (48QM/49QM): between ribs 22 and 23, bottom of VST (PDF p. 38-40)
     const naca = wing((R22 + R23) / 2, 0.36, -1, 1.15);
     addWire(g, new THREE.BoxGeometry(0.28, 0.05, 0.2).translate(naca[0] * sign, naca[1] - 0.02, naca[2]), 'vent', 'nacaIntake');
     pipe(g, [[naca[0], naca[1], naca[2]], [naca[0], naca[1] + 0.16, naca[2] - 0.02], WP(naca[0], 0.36, -0.45)], 'vent', sign, 0.036, 'nacaIntake');
-    valve(g, V(naca[0] * sign, naca[1] + 0.11, naca[2] - 0.01), V(0, 1, 0), 0.048, 'burst', 'nacaIntake');   // flame arrestor / ice protector
+    // Distinct coaxial corrugated flame arrestor & ice protector matrix (48QM/49QM)
+    addWire(g, new THREE.CylinderGeometry(0.058, 0.058, 0.095, 12).translate(naca[0] * sign, naca[1] + 0.11, naca[2] - 0.01), 'burst', 'flameArrestor');
+    addWire(g, new THREE.TorusGeometry(0.062, 0.010, 4, 12).rotateX(Math.PI / 2).translate(naca[0] * sign, naca[1] + 0.11, naca[2] - 0.01), 'vent', 'flameArrestor');
     // VST over-pressure protector (46QM/47QM): bottom access panel 550CB/650CB near Rib 24 (PDF p. 40, 43, 45)
     const vo = WP(R24, 0.35, -0.78);
     burstDisc(g, V(vo[0] * sign, vo[1], vo[2]), V(0, -1, 0), 0.068, 'vstBurstDisc');
@@ -432,13 +487,19 @@ export function buildFuelSystem(root) {
     if (sign === 1) valve(g, V(r1Pt[0], r1Pt[1], r1Pt[2]), V(1, 0, 0), 0.075, 'valve', 'ctReliefValve');   // CT pressure relief valve 97QM -> RH inner cell (PDF p. 28, 148-149)
     else burstDisc(g, V(-r1Pt[0], r1Pt[1], r1Pt[2]), V(1, 0, 0), 0.1, 'ctBurstDisc');                      // CT over-pressure protector 96QM on LH Rib 1 (PDF p. 29, 49-51)
 
-    /* ===== refuel / defuel coupling (40QM): RH wing only, fwd face of front spar, Rib 14-15 (PDF p. 132-133) ===== */
-    if (sign === 1) {
+    /* ===== refuel / defuel coupling (40QM): RH standard, LH optional per Figure 2 schematic ===== */
+    {
       const xc = (R14 + R15) / 2;
       const a = WP(xc, RC, RF), b = WP(xc, C_FS - 0.04, RF - 0.05), cap = WP(xc, C_FS - 0.12, RF - 0.1);
-      pipe(g, [a, b, cap], 'refuel', 1, 0.045, 'refuelCoupling');
-      addWire(g, new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12).rotateX(Math.PI / 2).translate(cap[0], cap[1], cap[2] + 0.05), 'valve', 'refuelCoupling');
-      addWire(g, new THREE.TorusGeometry(0.085, 0.016, 5, 14).translate(cap[0], cap[1], cap[2] + 0.13), 'valve', 'refuelCoupling');
+      if (sign === 1) {
+        pipe(g, [a, b, cap], 'refuel', 1, 0.045, 'refuelCoupling');
+        addWire(g, new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12).rotateX(Math.PI / 2).translate(cap[0], cap[1], cap[2] + 0.05), 'valve', 'refuelCoupling');
+        addWire(g, new THREE.TorusGeometry(0.085, 0.016, 5, 14).translate(cap[0], cap[1], cap[2] + 0.13), 'valve', 'refuelCoupling');
+      } else {
+        // Optional LH refuel receptacle (Figure 2 label: "REFUEL RECEPTACLE (L/H SIDE OPTIONAL)")
+        addWire(g, new THREE.TorusGeometry(0.082, 0.012, 5, 14).translate(-cap[0], cap[1], cap[2] + 0.08), 'opt', 'refuelCouplingOpt');
+        addWire(g, new THREE.CylinderGeometry(0.058, 0.058, 0.06, 10, 1, true).rotateX(Math.PI / 2).translate(-cap[0], cap[1], cap[2] + 0.04), 'opt', 'refuelCouplingOpt');
+      }
     }
 
     /* ===== overwing gravity refuel cap (42QM/43QM, cap 44QM/45QM): top skin outer cell, Rib 19-20 (PDF p. 17, 131, 135) ===== */
@@ -446,7 +507,97 @@ export function buildFuelSystem(root) {
     const gc = wing(gcX, 0.28, 1.0, 1.0);
     addWire(g, new THREE.CylinderGeometry(0.095, 0.095, 0.04, 14).translate(gc[0] * sign, gc[1] - 0.01, gc[2]), 'refuel', 'gravityRefuelCap');
     addWire(g, new THREE.TorusGeometry(0.095, 0.014, 5, 14).rotateX(Math.PI / 2).translate(gc[0] * sign, gc[1] + 0.01, gc[2]), 'valve', 'gravityRefuelCap');
+
+    /* ===== Rib 2 collector-box clack (flapper) valves: 7 inboard-opening valves at bottom of Rib 2 (PDF p. 9) ===== */
+    for (let k = 0; k < 7; k++) {
+      const cc = lerp(C_FS + 0.05, C_RS - 0.05, k / 6);
+      const cw = wing(R2, cc, -0.78, 0.85);
+      addWire(g, new THREE.CylinderGeometry(0.036, 0.036, 0.016, 8).rotateZ(Math.PI / 2).translate(R2 * sign, cw[1], cw[2]), 'valve', 'clackValve');
+    }
+
+    /* ===== Figure 2 Schematic Gauging & FLSS Sensors (per wing, strictly inside wing box) ===== */
+    // FQI standard probes (10 inner cell) + 1 CIC + 1 temp-diode inner cell
+    const innerProbes = [
+      [2.8, 0.44, 'std'], [3.6, 0.34, 'std'], [4.3, 0.46, 'std'], [5.1, 0.32, 'cic'],
+      [5.9, 0.44, 'std'], [6.6, 0.35, 'std'], [7.4, 0.46, 'std'], [8.1, 0.33, 'std'],
+      [8.7, 0.44, 'temp'], [9.15, 0.34, 'std'], [9.45, 0.46, 'std'], [9.75, 0.36, 'std'],
+    ];
+    for (const [ri, c, mode] of innerProbes) {
+      const rxp = ri <= 15 ? ribX(ri) : R15;
+      const wb = wing(rxp, c, -1, 0.82), wt = wing(rxp, c, 1, 0.82);
+      fqiProbeMesh(g, rxp * sign, wb[1], wt[1], wb[2], mode);
+    }
+    // Outer cell FQI probes: 2 total (1 standard + 1 with temperature diode)
+    for (const [rNum, c, mode] of [[17.5, 0.42, 'temp'], [19.8, 0.44, 'std']]) {
+      const rxp = ribX(rNum);
+      const wb = wing(rxp, c, -1, 0.80), wt = wing(rxp, c, 1, 0.80);
+      fqiProbeMesh(g, rxp * sign, wb[1], wt[1], wb[2], mode);
+    }
+    // Wing inner-cell Cadensicon density sensor (near bottom skin, Rib 3.5)
+    {
+      const cx = ribX(3.5), cb = wing(cx, 0.44, -0.62, 0.82);
+      cadensiconMesh(g, cx * sign, cb[1], cb[2]);
+    }
+    // Low Level sensors (L): 3 (2+1) per wing inner cell, Rib 2-3 @ 750 kg
+    for (const [rNum, c] of [[2.35, 0.30], [2.62, 0.40], [2.88, 0.32]]) {
+      const lx = ribX(rNum), lb = wing(lx, c, -0.82, 0.85), lt = wing(lx, c, -0.35, 0.85);
+      discreteSensor(g, lx * sign, lb[1], lt[1], lb[2], 'sensor', 'lowLevelSensor', 'sphere');
+    }
+    // IDG Shut-Off sensor (I): 1 per wing inner cell (250-280 kg low level)
+    {
+      const ix = ribX(3.15), ib = wing(ix, 0.48, -0.82, 0.85), it = wing(ix, 0.48, -0.46, 0.85);
+      discreteSensor(g, ix * sign, ib[1], it[1], ib[2], 'recirc', 'idgShutoffSensor', 'box');
+    }
+    // High Level sensor (H): 1 per wing inner cell near top peak (cuts refuel valve)
+    {
+      const hx = ribX(3.2), ht = wing(hx, 0.34, 0.86, 0.85), hb = wing(hx, 0.34, 0.56, 0.85);
+      discreteSensor(g, hx * sign, ht[1], hb[1], ht[2], 'burst', 'highLevelSensor', 'oct');
+    }
+    // Full Level sensors (F): 2 per wing inner cell near upper root peak
+    for (const [rNum, c] of [[2.55, 0.28], [3.65, 0.28]]) {
+      const fx = ribX(rNum), ft = wing(fx, c, 0.86, 0.84), fb = wing(fx, c, 0.58, 0.84);
+      discreteSensor(g, fx * sign, ft[1], fb[1], ft[2], 'sensor', 'fullLevelSensor', 'sphere');
+    }
+    // Underfull sensors (U): 3 per wing inner cell stepped along top dihedral slope
+    for (const [rNum, c] of [[4.8, 0.30], [6.8, 0.32], [8.8, 0.34]]) {
+      const ux = ribX(rNum), ut = wing(ux, c, 0.82, 0.84), ub = wing(ux, c, 0.44, 0.84);
+      discreteSensor(g, ux * sign, ut[1], ub[1], ut[2], 'sensor', 'underfullSensor', 'box');
+    }
+    // Overflow sensor (O): 1 per Vent Surge Tank (Rib 22.8, upper region)
+    {
+      const ox = ribX(22.8), ob = wing(ox, 0.38, 0.15, 0.80), ot = wing(ox, 0.38, 0.62, 0.80);
+      discreteSensor(g, ox * sign, ob[1], ot[1], ob[2], 'burst', 'overflowSensor', 'oct');
+    }
+    // Discrete Temperature sensors (T): 1 inner cell (52.5 C) + 1 outer cell (55 C)
+    for (const [rNum, c] of [[12.6, 0.42], [19.0, 0.38]]) {
+      const tx = ribX(rNum), tb = wing(tx, c, -0.82, 0.82), tt = wing(tx, c, -0.38, 0.82);
+      discreteSensor(g, tx * sign, tb[1], tt[1], tb[2], 'recirc', 'tempSensor', 'sphere');
+    }
+    // 5x Magnetic Level Indicators (MLIs) per wing at exact AMM stations (PDF p. 195, 207)
+    for (const [rNum, c] of [[2.15, 0.40], [6.0, 0.40], [10.0, 0.40], [12.0, 0.40], [21.0, 0.38]]) {
+      const mx = ribX(rNum), wb = wing(mx, c, -1, 0.88), wt = wing(mx, c, 1, 0.84);
+      mliStick(g, mx * sign, wb[1], wt[1], wb[2]);
+    }
   }
+
+  /* ===== Center Tank Figure 2 Gauging & FLSS Sensors (exact PDF counts) ===== */
+  // 4 standard FQI probes + 1 CIC probe
+  for (const [cx, fz, mode] of [
+    [-1.22, 0.72, 'std'], [-0.62, 0.32, 'std'], [0.62, 0.32, 'std'], [1.22, 0.72, 'std'],
+    [-0.18, 0.74, 'cic'],
+  ]) {
+    fqiProbeMesh(g, cx, CT.yBot + 0.04, CT.yTop - 0.04, ctZ(fz), mode);
+  }
+  // 1 Cadensicon density sensor in CT
+  cadensiconMesh(g, 0.40, CT.yBot + 0.14, ctZ(0.62));
+  // 2 Low Level sensors (L) in CT @ 130 kg
+  for (const cx of [-0.72, 0.72]) {
+    discreteSensor(g, cx, CT.yBot + 0.02, CT.yBot + 0.22, ctZ(0.50), 'sensor', 'lowLevelSensor', 'sphere');
+  }
+  // 1 High Level sensor (H) in CT near top skin
+  discreteSensor(g, 0.0, CT.yTop - 0.02, CT.yTop - 0.18, ctZ(0.32), 'burst', 'highLevelSensor', 'oct');
+  // 1 Center Tank MLI (92QM / 91QM / 98QM)
+  mliStick(g, -0.32, CT.yBot + 0.01, CT.yTop - 0.04, ctZ(0.46));
 
   /* ===== common feed line across CWB rear spar: crossfeed valve (10QM) at centre ===== */
   pipe(g, [[-1.15, GAL_Y, GAL_Z], [-0.55, GAL_Y, GAL_Z], [0, GAL_Y, GAL_Z], [0.55, GAL_Y, GAL_Z], [1.15, GAL_Y, GAL_Z]], 'feed', 1, 0.05, 'feedLine');
@@ -476,11 +627,14 @@ export function buildFuelSystem(root) {
   const cv93 = onCurve(ctVent, V(-CT.xHalf - 0.05, CT.yTop - 0.12, ctZ(0.55)));
   checkValve(g, cv93.p, cv93.tan, 0.048, 'ctVentCheckValve');                                                // check valve 93QM near LH Rib 1 (PDF p. 27, 29)
 
-  /* ===== APU feed: tapped LEFT of the crossfeed valve -> APU pump (4QC/90M, CWB rear spar) -> APU LP valve (3QF/14QM, aft face FR42) -> tail ===== */
+  /* ===== APU feed: tapped LEFT of crossfeed -> 7QC press. sw. -> APU pump (4QC/90M) -> APU LP valve (3QF/14QM) -> tail ===== */
   const apuS = 0.55;
   const apuP = [-0.46, CT.yBot + 0.245 * apuS, CT.zRear0 + 0.12];
   pipe(g, [[-0.46, GAL_Y, GAL_Z], [-0.46, GAL_Y - 0.08, (GAL_Z + apuP[2]) / 2], [-0.46, apuP[1] + 0.14, apuP[2]]], 'feed', 1, 0.035, 'feedLine');
   pump(g, apuP[0], apuP[1], apuP[2], 1, apuS, 0, 'pump', 'apuPump');
+  // APU pump control pressure switch (7QC) on CWB rear spar upstream of 4QC (22 PSI auto-start, Figure 2 schematic)
+  addWire(g, new THREE.CylinderGeometry(0.042, 0.042, 0.11, 10).rotateX(Math.PI / 2).translate(-0.28, GAL_Y - 0.10, CT.zRear0 - 0.05), 'sensor', 'apuPressSwitch');
+  pipe(g, [[-0.46, GAL_Y - 0.08, (GAL_Z + apuP[2]) / 2], [-0.28, GAL_Y - 0.10, CT.zRear0 - 0.02]], 'feed', 1, 0.016, 'apuPressSwitch');
   const apuLpZ = CT.zRear0 - 0.11;
   const apu = pipe(g, [
     [-0.46, apuP[1] - 0.04, CT.zRear0], [-0.46, apuP[1] - 0.06, apuLpZ], [-0.30, apuP[1] - 0.18, CT.zRear0 - 0.55], [-0.12, -1.75, -1.8],
