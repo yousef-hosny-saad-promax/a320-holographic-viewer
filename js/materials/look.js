@@ -4,6 +4,8 @@ import { settings } from '../config/settings.js';
 import { fillMats } from './fillMaterial.js';
 import { lineMats, applyLineColor } from './lineMaterial.js';
 import { syncGlass } from './glassMaterial.js';
+import { setFuelHighlight } from '../aircraft/fuelSystem.js';
+import { pickables } from '../core/registry.js';
 
 export function refreshLook() {
   syncGlass();
@@ -23,6 +25,15 @@ export function setPartHighlight(part) {
   for (const m of lineMats) {
     m.userData.hi = part && m.userData.part === part ? 0.75 : 0;
     applyLineColor(m);
+  }
+  setFuelHighlight(part);
+  for (const o of pickables) {
+    const p = o.userData.part;
+    if (p !== 'ctHull' && p !== 'wingTank') continue;
+    const mat = o.material;
+    if (!mat || !('emissiveIntensity' in mat)) continue;
+    mat.emissiveIntensity = part && p === part ? 2.1 : 1.0;
+    mat.opacity = part && p === part ? 0.92 : 0.85;
   }
 }
 

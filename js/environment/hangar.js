@@ -10,6 +10,11 @@ export function buildHangar() {
   const root = new THREE.Group();
   root.name = 'hangar';
 
+  // floorGroup holds every opaque floor/platform element so Glass view can hide them completely
+  const floorGroup = new THREE.Group();
+  floorGroup.name = 'hangarFloor';
+  root.add(floorGroup);
+
   // concrete floor
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(180, 180),
@@ -20,7 +25,7 @@ export function buildHangar() {
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
   floor.receiveShadow = true;
-  root.add(floor);
+  floorGroup.add(floor);
 
   // aircraft platform + glowing edge strips
   const plat = new THREE.Mesh(
@@ -29,13 +34,13 @@ export function buildHangar() {
   );
   plat.position.set(0, DIM.groundY - 0.175, 0);
   plat.receiveShadow = true;
-  root.add(plat);
+  floorGroup.add(plat);
 
   const edgeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#00c8ff').multiplyScalar(1.6) });
   for (const [w, d, x, z] of [[34.4, 0.25, 0, 28], [34.4, 0.25, 0, -28], [0.25, 56.4, 17, 0], [0.25, 56.4, -17, 0]]) {
     const e = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), edgeMat);
     e.position.set(x, DIM.groundY - 0.28, z);
-    root.add(e);
+    floorGroup.add(e);
   }
 
   // hazard-stripe corner brackets
@@ -45,11 +50,11 @@ export function buildHangar() {
     const a = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.3), hmat);
     a.rotation.x = -Math.PI / 2;
     a.position.set(-sx * 22 + sx * 4.5, FLOOR_Y + 0.01, -sz * 33);
-    root.add(a);
+    floorGroup.add(a);
     const b = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 9), hmat);
     b.rotation.x = -Math.PI / 2;
     b.position.set(-sx * 22, FLOOR_Y + 0.01, -sz * 33 + sz * 4.5);
-    root.add(b);
+    floorGroup.add(b);
   }
 
   // walls
@@ -111,25 +116,30 @@ export function buildHangar() {
   frame.position.set(0, lightY + 0.4, 0);
   root.add(frame);
 
-  // cyan scan-grid lattice
+  // cyan scan-grid lattice (floor-plane grid separated into floorGroup so Glass view stays 100% transparent below)
+  const floorPts = [];
   const pts = [];
   const gs = 7, ext = 42;
   for (let a = -ext; a <= ext; a += gs) {
-    pts.push(a, FLOOR_Y + 0.02, -ext, a, FLOOR_Y + 0.02, ext, -ext, FLOOR_Y + 0.02, a, ext, FLOOR_Y + 0.02, a);
+    floorPts.push(a, FLOOR_Y + 0.02, -ext, a, FLOOR_Y + 0.02, ext, -ext, FLOOR_Y + 0.02, a, ext, FLOOR_Y + 0.02, a);
     pts.push(a, FLOOR_Y, -ext, a, FLOOR_Y + 22, -ext, -ext, FLOOR_Y, a, -ext, FLOOR_Y + 22, a);
     pts.push(a, FLOOR_Y + 22, -ext, a, FLOOR_Y + 22, ext, -ext, FLOOR_Y + 22, a, ext, FLOOR_Y + 22, a);
   }
   for (let y = 0; y <= 22; y += gs) {
     pts.push(-ext, FLOOR_Y + y, -ext, ext, FLOOR_Y + y, -ext, -ext, FLOOR_Y + y, -ext, -ext, FLOOR_Y + y, ext);
   }
-  const gg = new THREE.BufferGeometry();
-  gg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  const lat = new THREE.LineSegments(gg, new THREE.LineBasicMaterial({
+  const latMat = new THREE.LineBasicMaterial({
     color: new THREE.Color('#1e90ff').multiplyScalar(1.2),
     transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  root.add(lat);
+  });
+  const gg = new THREE.BufferGeometry();
+  gg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  root.add(new THREE.LineSegments(gg, latMat));
+  const fgg = new THREE.BufferGeometry();
+  fgg.setAttribute('position', new THREE.Float32BufferAttribute(floorPts, 3));
+  floorGroup.add(new THREE.LineSegments(fgg, latMat));
 
+  root.userData.floor = floorGroup;
   root.userData.env = 'hangar';
   return root;
 }

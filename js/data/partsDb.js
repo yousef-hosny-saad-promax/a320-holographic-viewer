@@ -80,9 +80,9 @@ export const PARTS = [
   {
     id: 'frm.cwb', name: 'Centre Wing Box', code: 'FRM-09', cat: 'frame', file: 'cwb',
     sides: ['C'], structure: 'primary',
-    size: [3.2, 1.2, 5], pos: [0, -1, 0.5],
+    size: [3.4, 0.833, 2.97], pos: [0, -1.15, 1.045],
     material: 'Al 7050-T7451',
-    note: 'Centre wing box joining both wing spars across the fuselage.',
+    note: 'Rectangular integral centre wing box (FR36–FR42, Rib 1 L–R) joining both wing spars across the fuselage.',
   },
   {
     id: 'frm.wing-front-spar', name: 'Wing Front Spar', code: 'FRM-10', cat: 'frame', file: 'wing-front-spar',
@@ -535,16 +535,16 @@ export const PARTS = [
   {
     id: 'sys.fuel-center-tank', name: 'Centre Tank', code: 'SYS-01', cat: 'systems', file: 'fuel-center-tank',
     sides: ['C'], structure: 'primary',
-    size: [3.4, 1.2, 6], pos: [0, -0.9, 1],
+    size: [3.4, 0.833, 2.97], pos: [0, -1.15, 1.045],
     material: 'Al 2024-T3',
-    note: 'Integral centre wing box fuel tank.',
+    note: 'Integral CWB fuel tank (FR36–FR42, Rib 1 L–R). Usable 6 476 kg (8 250 L @ SG 0.785); +2% expansion = 8 415 L.',
   },
   {
     id: 'sys.fuel-wing-tank', name: 'Wing Fuel Tank', code: 'SYS-02', cat: 'systems', file: 'fuel-wing-tank',
     sides: ['L', 'R'], structure: 'primary',
-    size: [6, 0.9, 3], pos: [7, -1.6, -1],
+    size: [11.66, 0.83, 5.1], pos: [7.53, -1.66, -1.1],
     material: 'Al 2024-T3',
-    note: 'Integral wing tank between the front and rear spars.',
+    note: 'Integral wing tank (Rib 1–22, STA 0–11 664 mm): inner cell 5 436 L/R kg, outer cell 691 kg each.',
   },
   {
     id: 'sys.hydraulic-lines', name: 'Hydraulic Lines', code: 'SYS-03', cat: 'systems', file: 'hydraulic-lines',

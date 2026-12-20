@@ -21,8 +21,6 @@ import { Picker } from './ui/picking.js';
 import { InfoPanel } from './ui/infoPanel.js';
 import { StatusBar } from './ui/statusBar.js';
 import { Loader } from './ui/loader.js';
-import { LayerManager } from './layers/layerManager.js';
-import { LayerPanel } from './ui/layerPanel.js';
 import { loadGLB } from './loaders/glb.js';
 
 const $ = (id) => document.getElementById(id);
@@ -70,8 +68,9 @@ async function boot() {
   director.jumpTo(VIEWS[1]);
   modes.snap(1);
 
-  const info = new InfoPanel($('info'));
-  const picker = new Picker({
+  let picker;
+  const info = new InfoPanel($('info'), { onClear: () => picker?.deselect() });
+  picker = new Picker({
     dom: canvas, camera, info, label: $('label'), leader: $('leader'),
   });
   picker.setActive(modes.active);
@@ -92,15 +91,6 @@ async function boot() {
   director.onChange = (name) => hud.setPath(name);
   orbit.onInteract = () => { if (director.playing) director.stop(); };
 
-  // Phase 2 structural layers: one group per part side, driven from the parts database.
-  const layers = new LayerManager(scene);
-  const layerPanel = new LayerPanel($('layers'), {
-    layers,
-    onFocus: (part, side) => {
-      const v = layers.focusTarget(part, side);
-      director.goTo({ position: v.position, target: v.target, fov: 38 }, 1.2);
-    },
-  });
 
   const setQuality = (name) => {
     q = QUALITY[name];
@@ -122,6 +112,7 @@ async function boot() {
     director.goTo(VIEWS[n], 1.6);
     const env = DEFAULT_ENV[n] ?? 'hangar';
     if (env !== envs.current) envs.set(env);
+    envs.setGlassFloor(n === 6);
   };
 
   const panel = new Panel($('panel'), {
@@ -201,7 +192,6 @@ async function boot() {
     else if (e.key === 'h' || e.key === 'H') { settings.heat = !settings.heat; modes.go(modes.mode, settings.heat); picker.setActive(modes.active); }
     else if (e.key === 'Escape') picker.deselect();
     else if (e.key === 'u' || e.key === 'U') fileInput.click();
-    else if (e.key === 'l' || e.key === 'L') layerPanel.toggle();
   });
 
   // optional GLB import
@@ -242,8 +232,10 @@ async function boot() {
     director.jumpTo(VIEWS[deepMode]);
     const deepEnv = DEFAULT_ENV[deepMode] ?? 'hangar';
     if (deepEnv !== envs.current) envs.set(deepEnv);
+    envs.setGlassFloor(deepMode === 6);
   }
 
+  envs.setGlassFloor(modes.mode === 6);
   panel.sync();
   status.render({ mode: modes.mode, quality: settings.quality, env: envs.current, tris: null });
 
@@ -252,7 +244,7 @@ async function boot() {
   renderer.compile(scene, camera);
   loader.done();
 
-  window.__viewer = { scene, camera, renderer, modes, director, envs, settings, picker, aircraft, setMode, setQuality, pickables, layers, layerPanel };
+  window.__viewer = { scene, camera, renderer, modes, director, envs, settings, picker, aircraft, setMode, setQuality, pickables };
 }
 
 boot().catch((err) => {

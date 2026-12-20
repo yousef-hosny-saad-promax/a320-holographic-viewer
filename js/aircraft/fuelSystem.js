@@ -4,13 +4,13 @@
 //   Collector box: rib 1-2 (both booster pumps, suction valve)   Engine LP valve: fwd of front spar, rib 8-9
 //   Refuel coupling: RH only, fwd face of front spar, rib 14-15   Refuel valves: front spar inboard of rib 15
 //   CT refuel valve, crossfeed valve, defuel/transfer valve, APU pump + APU LP valve: CWB rear spar
-//   Inter-cell transfer valves: 2 per wing on rib 15 (front + rear spar)   Jet pumps: 6 (outer cell rib 15-16)
+//   Inter-cell transfer valves: 2 per wing on rib 15 (front + rear spar)   Jet pumps: 6 (2 CT FR42 rear spar, 4 outer cell rib 15-16)
 //   IDG recirculation: FRV -> return line enters wing bottom rib 7/8 -> holes either side of rib 16 -> pressure holding valve, rib 17
 //   Vent system, over-pressure protectors, NACA intake, drain valves (8)
 // Rib stations are interpolated through the known anchors (rib 1 root, rib 8.5 pylon, rib 15, 22, 26 tip).
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
-import { reg } from '../core/registry.js';
+import { reg, pickables } from '../core/registry.js';
 import { WING } from './dims.js';
 import { CT } from './centerTank.js';
 import { laserVertex, laserFragment } from '../shaders/laserWire.js';
@@ -53,25 +53,77 @@ function mats(kind) {
   return (matCache[kind] = { fill, line });
 }
 function addWire(parent, geo, kind, part = 'fuel') {
-  const m = mats(kind);
-  const mesh = new THREE.Mesh(geo, m.fill);
-  mesh.userData.part = part; reg('fuelSys', mesh); parent.add(mesh);
-  const lines = new THREE.LineSegments(new THREE.WireframeGeometry(geo), m.line);
+  const f = FAMILY[kind];
+  // Cache material per kind:part so hover highlights ONLY the hovered component type.
+  const key = `${kind}:${part}`;
+  if (!matCache[key]) {
+    matCache[key] = {
+      fill: new THREE.ShaderMaterial({
+        vertexShader: laserVertex, fragmentShader: laserFragment,
+        uniforms: {
+          uTime: U.uTime,
+          uEdge: { value: new THREE.Color(f.edge) },
+          uCore: { value: new THREE.Color(f.core) },
+          uGain: { value: kind === 'tank' ? 0.55 : 1.0 },
+        },
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide, clipping: true,
+      }),
+      line: new THREE.LineBasicMaterial({
+        color: f.line, transparent: true, opacity: kind === 'tank' ? 0.6 : 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }),
+    };
+    matCache[key].fill.userData.part = part;
+    matCache[key].fill.userData.baseGain = kind === 'tank' ? 0.55 : 1.0;
+    matCache[key].line.userData.part = part;
+    matCache[key].line.userData.baseOpacity = kind === 'tank' ? 0.6 : 0.5;
+  }
+  const pm = matCache[key];
+  const mesh = new THREE.Mesh(geo, pm.fill);
+  mesh.userData.part = part;
+  mesh.userData.fuelMat = pm;
+  reg('fuelSys', mesh);
+  pickables.push(mesh);
+  parent.add(mesh);
+  const lines = new THREE.LineSegments(new THREE.WireframeGeometry(geo), pm.line);
   lines.userData.part = part; lines.renderOrder = 3; reg('fuelSys', lines); parent.add(lines);
+  return mesh;
 }
-function addLines(parent, pts, kind = 'tank') {
+export function setFuelHighlight(part) {
+  for (const key of Object.keys(matCache)) {
+    const pm = matCache[key];
+    if (!pm.fill?.userData?.baseGain) continue;
+    const hit = part && pm.fill.userData.part === part;
+    pm.fill.uniforms.uGain.value = hit ? 2.2 : pm.fill.userData.baseGain;
+    pm.line.opacity = hit ? 1.0 : pm.line.userData.baseOpacity;
+  }
+}
+function addLines(parent, pts, kind = 'tank', part = 'fuel') {
   const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mats(kind).line);
-  l.userData.part = 'fuel'; l.renderOrder = 3; reg('fuelSys', l); parent.add(l);
+  l.userData.part = part; l.renderOrder = 3; reg('fuelSys', l); parent.add(l);
 }
 
-/* ---------- rib stations (PDF anchors) ---------- */
-const RIB_ANCHORS = [[1, WING.rootX], [8.5, 5.75], [15, 10.4], [22, 14.9], [26, WING.tipX]];
+/* ---------- rib stations (official PDF AMM STA in mm outboard of Rib 1 = 1.70 m) ---------- */
+const RIB_ANCHORS = [
+  [1, WING.rootX],           // Rib 1  (root datum)
+  [2, WING.rootX + 0.700],   // Rib 2  STA 700   (p. 73, 207)
+  [6, WING.rootX + 3.059],   // Rib 6  STA 3059  (p. 207)
+  [8, WING.rootX + 4.067],   // Rib 8  STA 4067  (p. 109) — aligns with engine pylon x = 5.75 m
+  [10, WING.rootX + 5.512],  // Rib 10 STA 5512  (p. 207)
+  [12, WING.rootX + 6.699],  // Rib 12 STA 6699  (p. 207)
+  [14, WING.rootX + 7.792],  // Rib 14 STA 7792  (p. 138, 140)
+  [15, WING.rootX + 8.268],  // Rib 15 STA 8268  (p. 35, 53, 138, 140)
+  [21, WING.rootX + 11.198], // Rib 21 STA 11198 (p. 207)
+  [22, WING.rootX + 11.664], // Rib 22 STA 11664 (p. 40)
+  [26, WING.rootX + 14.057], // Rib 26 STA 14057 (p. 40)
+];
 function ribX(n) {
   for (let i = 0; i < RIB_ANCHORS.length - 1; i++) {
     const [r0, x0] = RIB_ANCHORS[i], [r1, x1] = RIB_ANCHORS[i + 1];
     if (n <= r1) return lerp(x0, x1, (n - r0) / (r1 - r0));
   }
-  return WING.tipX;
+  return RIB_ANCHORS[RIB_ANCHORS.length - 1][1];
 }
 const C_FS = 0.17, C_RS = 0.60;      // front / rear spar chord fractions
 
@@ -89,9 +141,13 @@ function wing(xIn, c, f = 0, inset = 0.82) {
   return [Math.sign(xIn || 1) * Math.abs(xIn) || p.x, p.y, p.z, half * ch * inset];
 }
 const WP = (x, c, f) => wing(x, c, f).slice(0, 3);
+// Center-tank local coordinates (uses flat CWB hull directly, never clamped to wing root)
+const ctY = (fy) => lerp(CT.yBot, CT.yTop, fy);
+const ctZ = (fz) => lerp(CT.zRear0, CT.zFront0, fz);
+const ctPt = (x, fz, fy) => [x, ctY(fy), ctZ(fz)];
 
 /* ---------- primitives ---------- */
-function pump(parent, x, y, z, sign, s = 1, tiltDeg = 5, kind = 'pump') {
+function pump(parent, x, y, z, sign, s = 1, tiltDeg = 5, kind = 'pump', part = 'wingBoosterPump') {
   const R = 0.155, tilt = sign * deg(tiltDeg);
   const parts = [
     new THREE.CylinderGeometry(R, R - 0.005, 0.44, 12, 3),
@@ -100,11 +156,11 @@ function pump(parent, x, y, z, sign, s = 1, tiltDeg = 5, kind = 'pump') {
     new THREE.CylinderGeometry(0.042, 0.042, 0.16, 8).translate(0.10, 0.24, 0),
   ];
   const m = new THREE.Matrix4().makeRotationZ(tilt).setPosition(x, y, z);
-  for (const g of parts) addWire(parent, g.scale(s, s, s).applyMatrix4(m), kind);
+  for (const g of parts) addWire(parent, g.scale(s, s, s).applyMatrix4(m), kind, part);
 }
-function pipe(parent, pts, kind, sign = 1, radius = 0.05) {
+function pipe(parent, pts, kind, sign = 1, radius = 0.05, part = 'fuel') {
   const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => V(x * sign, y, z)));
-  addWire(parent, new THREE.TubeGeometry(curve, Math.max(16, pts.length * 12), radius, 7, false), kind);
+  addWire(parent, new THREE.TubeGeometry(curve, Math.max(16, pts.length * 12), radius, 7, false), kind, part);
   return curve;
 }
 function onCurve(curve, target) {
@@ -115,7 +171,7 @@ function onCurve(curve, target) {
   }
   return { p: curve.getPointAt(best), tan: curve.getTangentAt(best) };
 }
-function valve(parent, p, tan, r = 0.11, kind = 'valve') {
+function valve(parent, p, tan, r = 0.11, kind = 'valve', part = 'fuel') {
   const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), tan.clone().normalize());
   const m = new THREE.Matrix4().compose(p, q, V(1, 1, 1));
   const parts = [
@@ -125,39 +181,43 @@ function valve(parent, p, tan, r = 0.11, kind = 'valve') {
     new THREE.CylinderGeometry(r * 0.16, r * 0.16, r * 1.2, 8).rotateZ(Math.PI / 2).translate(r * 1.4, 0, 0),
     new THREE.BoxGeometry(r * 0.8, r * 0.9, r * 0.9).translate(r * 2.1, 0, 0),
   ];
-  for (const g of parts) addWire(parent, g.applyMatrix4(m), kind);
+  for (const g of parts) addWire(parent, g.applyMatrix4(m), kind, part);
 }
-const valveOn = (parent, curve, target, r, kind) => {
+const valveOn = (parent, curve, target, r, kind, part = 'fuel') => {
   const { p, tan } = onCurve(curve, V(...target));
-  valve(parent, p, tan, r, kind);
+  valve(parent, p, tan, r, kind, part);
 };
 /** Check valve: cone + bar in the flow direction. */
-function checkValve(parent, p, tan, r = 0.07) {
+function checkValve(parent, p, tan, r = 0.07, part = 'checkValve') {
   const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), tan.clone().normalize());
   const m = new THREE.Matrix4().compose(p, q, V(1, 1, 1));
-  addWire(parent, new THREE.ConeGeometry(r, r * 1.6, 10).applyMatrix4(m), 'valve');
-  addWire(parent, new THREE.CylinderGeometry(r * 1.15, r * 1.15, r * 0.3, 10).translate(0, r * 1.0, 0).applyMatrix4(m), 'valve');
+  addWire(parent, new THREE.ConeGeometry(r, r * 1.6, 10).applyMatrix4(m), 'valve', part);
+  addWire(parent, new THREE.CylinderGeometry(r * 1.15, r * 1.15, r * 0.3, 10).translate(0, r * 1.0, 0).applyMatrix4(m), 'valve', part);
+}
+/** Pressure switch body mounted on rear spar (PDF p. 72-74). */
+function pressureSwitch(parent, x, y, z, part = 'pressureSwitch') {
+  addWire(parent, new THREE.CylinderGeometry(0.036, 0.036, 0.10, 8).rotateX(Math.PI / 2).translate(x, y, z), 'valve', part);
 }
 /** Burst disc / over-pressure protector: flanged body with a disc face. */
-function burstDisc(parent, p, axis, r = 0.11) {
+function burstDisc(parent, p, axis, r = 0.11, part = 'ctBurstDisc') {
   const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), axis.clone().normalize());
   const m = new THREE.Matrix4().compose(p, q, V(1, 1, 1));
-  addWire(parent, new THREE.CylinderGeometry(r, r, r * 0.9, 14).applyMatrix4(m), 'burst');
-  addWire(parent, new THREE.TorusGeometry(r * 1.05, r * 0.14, 5, 16).rotateX(Math.PI / 2).translate(0, r * 0.5, 0).applyMatrix4(m), 'burst');
+  addWire(parent, new THREE.CylinderGeometry(r, r, r * 0.9, 14).applyMatrix4(m), 'burst', part);
+  addWire(parent, new THREE.TorusGeometry(r * 1.05, r * 0.14, 5, 16).rotateX(Math.PI / 2).translate(0, r * 0.5, 0).applyMatrix4(m), 'burst', part);
 }
 /** Refuel valve canister with its diffuser outlet: valve body on the line + float chamber. */
-function refuelValve(parent, curve, target, dropY = 0.24) {
+function refuelValve(parent, curve, target, dropY = 0.24, part = 'wingRefuelValve') {
   const { p, tan } = onCurve(curve, V(...target));
-  valve(parent, p, tan, 0.10, 'valve');
-  addWire(parent, new THREE.CylinderGeometry(0.075, 0.075, 0.2, 10, 2).translate(p.x, p.y - dropY, p.z), 'refuel');
-  addWire(parent, new THREE.CylinderGeometry(0.018, 0.018, dropY - 0.1, 6).translate(p.x, p.y - (dropY - 0.1) / 2 - 0.1, p.z), 'refuel');
+  valve(parent, p, tan, 0.065, 'valve', part);
+  addWire(parent, new THREE.CylinderGeometry(0.052, 0.052, 0.11, 10, 2).translate(p.x, p.y - dropY, p.z), 'refuel', part);
+  addWire(parent, new THREE.CylinderGeometry(0.015, 0.015, Math.max(0.02, dropY - 0.055), 6).translate(p.x, p.y - Math.max(0.02, dropY - 0.055) / 2 - 0.055, p.z), 'refuel', part);
 }
-function diffuser(parent, x, y, z, sign) {
-  addWire(parent, new THREE.ConeGeometry(0.11, 0.26, 10).rotateZ(-sign * Math.PI / 2).translate(x * sign, y, z), 'refuel');
+function diffuser(parent, x, y, z, sign, part = 'refuelDiffuser') {
+  addWire(parent, new THREE.ConeGeometry(0.11, 0.26, 10).rotateZ(-sign * Math.PI / 2).translate(x * sign, y, z), 'refuel', part);
 }
-function smallDrain(parent, x, y, z) {
-  addWire(parent, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 8).translate(x, y - 0.08, z), 'valve');
-  addWire(parent, new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10).translate(x, y - 0.17, z), 'valve');
+function smallDrain(parent, x, y, z, part = 'drainValve') {
+  addWire(parent, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 8).translate(x, y - 0.08, z), 'valve', part);
+  addWire(parent, new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10).translate(x, y - 0.17, z), 'valve', part);
 }
 
 /* ---------- tank outlines ---------- */
@@ -178,7 +238,7 @@ function ribPlane(g, x, c0 = C_FS, c1 = C_RS) {
   for (let i = 0; i < 4; i++) pts.push(A[i], A[(i + 1) % 4]);
   addLines(g, pts);
 }
-function prismFill(g, xa, xb, c0, c1, kind) {
+function prismFill(g, xa, xb, c0, c1, kind, part = 'vst') {
   const A = rect(xa, c0, c1), B = rect(xb, c0, c1);
   const geo = new THREE.BufferGeometry().setFromPoints([...A, ...B]);
   const idx = [];
@@ -189,7 +249,7 @@ function prismFill(g, xa, xb, c0, c1, kind) {
   idx.push(0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6);
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  addWire(g, geo, kind);
+  addWire(g, geo, kind, part);
 }
 
 /* ---------- builder ---------- */
@@ -198,23 +258,28 @@ export function buildFuelSystem(root) {
   g.name = 'fuelSystem';
   root.add(g);
 
-  const R1 = ribX(1), R2 = ribX(2), R7_5 = ribX(7.5), R8_5 = ribX(8.5), R15 = ribX(15), R16 = ribX(16),
-        R17 = ribX(17), R22 = ribX(22), R23 = ribX(23), R26 = ribX(26);
+  const R1 = ribX(1), R2 = ribX(2), R6 = ribX(6), R7_5 = ribX(7.5), R8_5 = ribX(8.5), R10 = ribX(10),
+        R12 = ribX(12), R13 = ribX(13), R14 = ribX(14), R15 = ribX(15), R16 = ribX(16), R17 = ribX(17),
+        R21 = ribX(21), R22 = ribX(22), R23 = ribX(23), R24 = ribX(24), R26 = ribX(26);
 
-  // common-line stations at the CWB rear spar (centre tank)
-  const GAL_Y = CT.yBot + 0.37, GAL_Z = 0.0;   // feed gallery, just inside the CT rear spar
-  const REF_Y = GAL_Y - 0.22, REF_Z = -0.15;   // refuel/defuel line along the CT rear spar
+  // common-line stations inside the CWB rear spar (FR42, zRear0 = -0.44)
+  const GAL_Y = CT.yBot + 0.42, GAL_Z = CT.zRear0 + 0.24;   // feed gallery, clears APU pump dome below
+  const REF_Y = CT.yBot + 0.16, REF_Z = CT.zRear0 + 0.36;   // refuel/defuel line, forward of FR42 APU & CT jet pumps
 
   /* ===== tanks: centre | inner cells | outer cells | vent surge tanks ===== */
-  // centre tank outline is drawn by centerTank.js (flat-walled swept trapezoid prism)
+  // centre tank outline is drawn by centerTank.js (rectangular CWB, FR36-FR42, Rib 1 L-R)
   for (const s of [1, -1]) {
     tankOutline(g, s * R1, s * R15);
     tankOutline(g, s * R15, s * R22);
     tankOutline(g, s * R22, s * R26, C_FS, C_RS - 0.08);
-    prismFill(g, s * R22, s * R26, C_FS + 0.02, C_RS - 0.1, 'vent');   // vent surge tank (50 USG)
+    prismFill(g, s * R22, s * R26, C_FS + 0.02, C_RS - 0.1, 'vent', 'vst');   // vent surge tank (50 USG)
     ribPlane(g, s * R2);                                             // rib 2: collector box limit
+    ribPlane(g, s * R6);                                             // rib 6: STA 3059
+    ribPlane(g, s * R10);                                            // rib 10: STA 5512
+    ribPlane(g, s * R12);                                            // rib 12: STA 6699
     ribPlane(g, s * R16);                                            // rib 16
     ribPlane(g, s * R17);                                            // rib 17
+    ribPlane(g, s * R21);                                            // rib 21: STA 11198
     ribPlane(g, s * R23);                                            // rib 23
   }
 
@@ -226,161 +291,203 @@ export function buildFuelSystem(root) {
       WP(R8_5 - 0.4, C_FS + 0.06, -0.15),
       WP(5.0, C_FS + 0.06, -0.15), WP(4.0, C_FS + 0.06, -0.15), WP(3.1, C_FS + 0.06, -0.15),
       WP(2.55, C_FS + 0.06, -0.15), WP(2.18, C_FS + 0.06, -0.15), WP(1.92, C_FS + 0.06, -0.15),
-      WP(R1, 0.30, -0.45), [1.30, GAL_Y + 0.02, GAL_Z + 1.1], [0.90, GAL_Y, GAL_Z],
+      WP(R1, 0.30, -0.45), [1.45, GAL_Y + 0.02, GAL_Z + 0.70], [1.15, GAL_Y, GAL_Z],
     ];
-    const feed = pipe(g, feedPts, 'feed', sign, 0.05);
+    const feed = pipe(g, feedPts, 'feed', sign, 0.05, 'feedLine');
     const lp = wing(R8_5, 0.07, -0.30);
-    valveOn(g, feed, [lp[0] * sign, lp[1], lp[2]], 0.085, 'valve');                            // engine LP fire shut-off valve
+    valveOn(g, feed, [lp[0] * sign, lp[1], lp[2]], 0.085, 'valve', 'engineLpValve');           // engine LP fire shut-off valve (Rib 8-9)
     const av = wing(4.0, C_FS + 0.06, 0.55);
-    pipe(g, [WP(4.0, C_FS + 0.06, -0.15), [4.0, av[1], av[2]]], 'feed', sign, 0.03);
-    addWire(g, new THREE.SphereGeometry(0.075, 10, 8).translate(av[0] * sign, av[1] + 0.06, av[2]), 'valve');   // air release valve (highest point)
-    const sv = WP(2.55, C_FS + 0.06, -0.15);
-    valve(g, V(sv[0] * sign, sv[1], sv[2]), V(1, 0, 0), 0.075, 'valve');                      // suction valve (collector box)
+    pipe(g, [WP(4.0, C_FS + 0.06, -0.15), [4.0, av[1], av[2]]], 'feed', sign, 0.03, 'airReleaseValve');
+    addWire(g, new THREE.SphereGeometry(0.075, 10, 8).translate(av[0] * sign, av[1] + 0.06, av[2]), 'valve', 'airReleaseValve');   // air release valve (highest point)
+    const sv = WP(2.15, C_FS + 0.06, -0.15);
+    valve(g, V(sv[0] * sign, sv[1], sv[2]), V(1, 0, 0), 0.072, 'valve', 'suctionValve');      // suction valve strictly inside collector box (Rib 1-2, PDF p. 76)
 
-    /* ===== two booster pumps in the collector box (rib 1-2) with sequence valve + check valve ===== */
-    [[0.30, 1.92, 1.92], [0.45, 1.92, 2.18]].forEach(([c, px, jx]) => {
-      const w = wing(px, c, -1);
-      const s = Math.min(1, (w[3] * 2 - 0.1) / 0.62);
-      const py = w[1] + 0.27 * s;
-      pump(g, px * sign, py, w[2], sign, s);
+    /* ===== two booster pumps in the collector box (rib 1-2), centered & seated flush on bottom wing skin (PDF p. 69, 73) ===== */
+    const wpx = (R1 + R2) / 2;
+    [[0.30, 2.05], [0.46, 2.24]].forEach(([c, jx], idx) => {
+      const wBot = wing(wpx, c, -1, 1.0), wTop = wing(wpx, c, 1, 1.0);
+      const s = Math.min(1, ((wTop[1] - wBot[1]) - 0.12) / 0.60);
+      const py = wBot[1] + 0.245 * s;                // canister base flange sits flush on wing bottom skin
+      pump(g, wpx * sign, py, wBot[2], sign, s, 5, 'pump', 'wingBoosterPump');
       const f = WP(jx, C_FS + 0.06, -0.15);
       const br = pipe(g, [
-        [px + 0.10 * s, py + 0.30 * s, w[2]],
-        [px + 0.06 * s + (jx - px) * 0.5, py + 0.38 * s, (w[2] + f[2]) / 2],
+        [wpx + 0.10 * s, py + 0.30 * s, wBot[2]],
+        [wpx + 0.06 * s + (jx - wpx) * 0.5, py + 0.38 * s, (wBot[2] + f[2]) / 2],
         [jx, f[1], f[2]],
-      ], 'feed', sign, 0.04);
+      ], 'feed', sign, 0.04, 'feedLine');
       const m = br.getPointAt(0.5);
-      valve(g, m, br.getTangentAt(0.5), 0.065, 'valve');                                      // sequence valve (part of the canister)
-      checkValve(g, br.getPointAt(0.25), br.getTangentAt(0.25), 0.05);                        // integral check valve
+      valve(g, m, br.getTangentAt(0.5), 0.065, 'valve', 'sequenceValve');                     // sequence valve (part of the canister)
+      checkValve(g, br.getPointAt(0.25), br.getTangentAt(0.25), 0.05, 'checkValve');          // integral check valve
+      // wing pump outlet pressure switch on rear spar (23/24/27/28QA, PDF p. 72-73)
+      const psX = idx === 0 ? R1 + 0.16 : R2 - 0.16;
+      const psW = wing(psX, C_RS, idx === 0 ? 0.45 : -0.35, 1.0);
+      pressureSwitch(g, psX * sign, psW[1], psW[2] - 0.05, 'pressureSwitch');
     });
 
-    /* ===== centre tank booster pump + jet pump (CT: one LHS, one RHS) ===== */
-    const cp = wing(0.95, 0.46, -1);
-    pump(g, 0.95 * sign, cp[1] + 0.27, cp[2], sign, 0.95, 0);
-    pipe(g, [[0.95, cp[1] + 0.52, cp[2]], [0.95, GAL_Y + 0.05, (cp[2] + GAL_Z) / 2], [0.95, GAL_Y, GAL_Z]], 'feed', sign, 0.04);
-    const jp = wing(1.35, 0.46, -1);
-    addWire(g, new THREE.CylinderGeometry(0.05, 0.05, 0.22, 8).rotateX(Math.PI / 2).translate(jp[0] * sign, jp[1] + 0.06, jp[2]), 'scav');    // CT jet pump
-    pipe(g, [[1.35, jp[1] + 0.06, jp[2] - 0.11], [1.15, jp[1] + 0.05, jp[2] - 0.12], [0.95 + 0.12, cp[1] + 0.06, cp[2] - 0.02]], 'scav', sign, 0.02);
+    /* ===== centre tank booster pump + jet pump (89QM/90QM): aft bay near FR42 rear spar, flush on CT.yBot (PDF p. 74, 103, 116-117) ===== */
+    const cpS = 0.95;
+    const cpX = 1.15;
+    const cpY = CT.yBot + 0.245 * cpS;              // canister base flange sits flush on CT bottom skin
+    const cpZ = CT.zRear0 + 0.68;                   // aft bay forward of FR42 feed/refuel gallery
+    pump(g, cpX * sign, cpY, cpZ, sign, cpS, 0, 'pump', 'ctBoosterPump');
+    pipe(g, [[cpX, cpY + 0.24 * cpS, cpZ], [cpX, GAL_Y + 0.04, (cpZ + GAL_Z) / 2], [cpX, GAL_Y, GAL_Z]], 'feed', sign, 0.04, 'feedLine');
+    pressureSwitch(g, cpX * sign, GAL_Y - 0.05, CT.zRear0 - 0.05, 'pressureSwitch');          // CT pump pressure switch (39QA/40QA, aft face FR42, PDF p. 74)
+    const jpY = CT.yBot + 0.075, jpLen = 0.20, jpZ = CT.zRear0 + jpLen / 2 + 0.01;
+    addWire(g, new THREE.CylinderGeometry(0.045, 0.045, jpLen, 8).rotateX(Math.PI / 2).translate(cpX * sign, jpY, jpZ), 'scav', 'ctJetPump');  // CT jet pump on FR42 rear spar pointing fwd
+    pipe(g, [[cpX, jpY, jpZ + jpLen / 2], [cpX, jpY, cpZ - 0.16 * cpS]], 'scav', sign, 0.022, 'scavLine');                                    // discharge directly to CT booster pump inlet
 
-    /* ===== jet pumps in the outer cell (rib 15-16, rear spar): one for outer cell, one for the VST ===== */
-    const jx = (R15 + R16) / 2;
-    const jo = wing(jx, C_RS - 0.04, -0.85), jv = wing(jx + 0.22, C_RS - 0.04, -0.85);
-    addWire(g, new THREE.CylinderGeometry(0.045, 0.045, 0.24, 8).rotateZ(Math.PI / 2).translate(jo[0] * sign, jo[1], jo[2]), 'scav');
-    addWire(g, new THREE.CylinderGeometry(0.045, 0.045, 0.24, 8).rotateZ(Math.PI / 2).translate(jv[0] * sign, jv[1], jv[2]), 'scav');
-    const tvR = WP(R15, C_RS - 0.05, -0.9);
-    pipe(g, [[jo[0] - 0.12, jo[1], jo[2]], [R15 + 0.05, tvR[1], tvR[2]]], 'scav', sign, 0.022);           // discharge at rear transfer-valve aperture
-    pipe(g, [[jv[0] + 0.12, jv[1], jv[2]], WP(R22 - 0.4, C_RS - 0.06, -0.9), WP(ribX(24), C_RS - 0.14, -0.9)], 'scav', sign, 0.022);   // VST suction (to the lowest point)
+    /* ===== jet pumps in the outer cell (rib 15-16, rear spar inner face, pointing fwd): outer cell + VST (PDF p. 114-117) ===== */
+    const joX = lerp(R15, R16, 0.30), jvX = lerp(R15, R16, 0.70);
+    const jpWLen = 0.20, jpWR = 0.036;
+    const makeWingJet = (x) => {
+      const rs = wing(x, C_RS, -0.55, 1.0);
+      const wBot = wing(x, C_RS - 0.04, -1.0, 1.0), wTop = wing(x, C_RS - 0.04, 1.0, 1.0);
+      const y = lerp(wBot[1], wTop[1], 0.38);
+      const z = rs[2] + jpWLen / 2 + 0.02;
+      addWire(g, new THREE.CylinderGeometry(jpWR, jpWR, jpWLen, 8).rotateX(Math.PI / 2).translate(x * sign, y, z), 'scav', 'wingJetPump');
+      return [x, y, z];
+    };
+    const jo = makeWingJet(joX), jv = makeWingJet(jvX);
+    const tvR = WP(R15, C_RS - 0.05, -0.45);
+    pipe(g, [[jo[0], jo[1], jo[2] + jpWLen / 2], [jo[0] - 0.06, jo[1], jo[2] + jpWLen / 2 + 0.08], [R15 + 0.05, tvR[1], tvR[2]]], 'scav', sign, 0.022, 'scavLine');
+    pipe(g, [[jv[0], jv[1], jv[2] + jpWLen / 2], [jv[0] - 0.14, jv[1], jv[2] + jpWLen / 2 + 0.10], [R15 + 0.05, tvR[1], tvR[2]]], 'scav', sign, 0.022, 'scavLine');
+    pipe(g, [[jv[0], jv[1], jv[2] - jpWLen / 2], WP(R22 - 0.4, C_RS - 0.06, -0.65), WP(ribX(24), C_RS - 0.14, -0.65)], 'scav', sign, 0.022, 'scavLine');
 
-    /* ===== inter-cell transfer valves: 2 per wing on rib 15, front + rear spar side ===== */
+    /* ===== inter-cell transfer valves: 2 per wing on rib 15, front + rear spar side (PDF p. 61-65) ===== */
     for (const c of [C_FS + 0.05, C_RS - 0.05]) {
-      const a = WP(R15 - 0.38, c, -0.85), m = WP(R15, c, -0.85), b = WP(R15 + 0.38, c, -0.85);
-      const tv = pipe(g, [a, m, b], 'feed', sign, 0.04);
-      valve(g, tv.getPointAt(0.5), tv.getTangentAt(0.5), 0.085, 'valve');
+      const a = WP(R15 - 0.38, c, -0.45), m = WP(R15, c, -0.45), b = WP(R15 + 0.38, c, -0.45);
+      const tv = pipe(g, [a, m, b], 'feed', sign, 0.036, 'feedLine');
+      valve(g, tv.getPointAt(0.5), tv.getTangentAt(0.5), 0.068, 'valve', 'interCellValve');
     }
 
     /* ===== refuel / defuel line: front spar, through all three tanks ===== */
-    const RC = C_FS + 0.04, RF = -0.88;
+    const RC = C_FS + 0.04, RF = -0.35;
     const half = [
-      WP(R15 - 0.35, RC, RF), WP(8.5, RC, RF), WP(6.5, RC, RF), WP(4.6, RC, RF), WP(3.2, RC, RF),
-      WP(R1 + 0.2, RC, RF), [1.45, REF_Y + 0.05, lerp(WP(R1, RC, RF)[2], REF_Z, 0.55)], [1.0, REF_Y, REF_Z], [0.55, REF_Y, REF_Z],
+      WP(R15 - 0.20, RC, RF), WP(8.5, RC, RF), WP(6.5, RC, RF), WP(4.6, RC, RF), WP(3.2, RC, RF),
+      WP(R1 + 0.2, RC, RF), [1.35, REF_Y + 0.03, lerp(WP(R1, RC, RF)[2], REF_Z, 0.55)], [1.0, REF_Y, REF_Z], [0.55, REF_Y, REF_Z],
     ];
-    const ref = pipe(g, [...half, [0, REF_Y, REF_Z]], 'refuel', sign, 0.04);
-    // drain valve at lowest point of the refuel pipe, outboard face of rib 1
-    const dv = WP(R1 + 0.1, RC, RF);
-    pipe(g, [[dv[0], dv[1], dv[2]], [dv[0], dv[1] - 0.12, dv[2]]], 'refuel', sign, 0.025);
-    valve(g, V(dv[0] * sign, dv[1] - 0.2, dv[2]), V(0, 1, 0), 0.055, 'valve');
+    const ref = pipe(g, [...half, [0, REF_Y, REF_Z]], 'refuel', sign, 0.04, 'refuelLine');
+    // fuel drain valve (31QM/32QM) at lowest point of refuel pipe, outboard face of Rib 1 (drains INTO wing tank, PDF p. 146-147, 169)
+    const dv = WP(R1 + 0.12, RC, RF);
+    pipe(g, [[dv[0], dv[1], dv[2]], [dv[0], dv[1] - 0.05, dv[2]]], 'refuel', sign, 0.022, 'refuelDrainValve');
+    valve(g, V(dv[0] * sign, dv[1] - 0.075, dv[2]), V(0, 1, 0), 0.038, 'valve', 'refuelDrainValve');
 
-    // wing refuel valve: front spar, inboard of rib 15; branch passes rib 15 -> diffuser in outer cell
-    const rv = WP(R15 - 0.85, RC, RF);
-    refuelValve(g, ref, [rv[0] * sign, rv[1], rv[2]]);
-    const br = pipe(g, [rv, WP(R15 - 0.2, RC + 0.02, RF), WP(R15 + 0.4, RC + 0.05, RF), WP(R15 + 0.95, RC + 0.07, RF)], 'refuel', sign, 0.035);
+    // wing refuel valve (7QU/8QU): front spar, strictly between Rib 14 and Rib 15 (PDF p. 136-138)
+    const rvX = lerp(R14, R15, 0.50);
+    const rv = WP(rvX, RC, RF);
+    refuelValve(g, ref, [rv[0] * sign, rv[1], rv[2]], 0.06, 'wingRefuelValve');
+    pipe(g, [rv, WP(R15 - 0.05, RC + 0.02, RF), WP(R15 + 0.4, RC + 0.05, RF), WP(R15 + 0.95, RC + 0.07, RF)], 'refuel', sign, 0.032, 'refuelLine');
     const dfp = WP(R15 + 1.05, RC + 0.07, RF);
-    diffuser(g, dfp[0], dfp[1], dfp[2], sign);                                                        // outlet diffuser (outer cell)
-    // air inlet valve: refuel line, inboard face of rib 16
+    diffuser(g, dfp[0], dfp[1], dfp[2], sign, 'refuelDiffuser');                               // outlet diffuser (outer cell)
+    // air inlet valve: refuel line, inboard face of Rib 16 (PDF p. 144-145, 169)
     const aiv = WP(R16 - 0.12, RC + 0.06, RF);
-    pipe(g, [WP(R16 - 0.12, RC + 0.06, RF), [aiv[0], aiv[1] + 0.2, aiv[2]]], 'refuel', sign, 0.025);
-    valve(g, V(aiv[0] * sign, aiv[1] + 0.3, aiv[2]), V(0, 1, 0), 0.06, 'valve');
+    pipe(g, [WP(R16 - 0.12, RC + 0.06, RF), [aiv[0], aiv[1] + 0.09, aiv[2]]], 'refuel', sign, 0.022, 'airInletValve');
+    valve(g, V(aiv[0] * sign, aiv[1] + 0.11, aiv[2]), V(0, 1, 0), 0.042, 'valve', 'airInletValve');
 
     /* ===== vent system ===== */
     // wing vent pipe 2.5": rib 2 -> rib 22 -> VST (open up-turned end), vent holes on top of rib 2
-    const ventPts = [WP(R2 + 0.1, 0.40, 0.88), WP(4.5, 0.42, 0.88), WP(7.5, 0.44, 0.88), WP(R15, 0.46, 0.88),
-      WP(R22 - 0.3, 0.46, 0.85), WP(R22 + 0.5, 0.40, 0.55), WP(R26 - 0.6, 0.34, 0.1)];
-    pipe(g, ventPts, 'vent', sign, 0.055);
-    const upTurn = WP(R2 + 0.1, 0.40, 0.88);
-    pipe(g, [upTurn, [upTurn[0], upTurn[1] - 0.12, upTurn[2]]], 'vent', sign, 0.04);
-    // float vent valve inboard of rib 15 (outer cell vents into inner cell, no pipe)
-    const fv = WP(R15 - 0.25, 0.40, 0.8);
-    addWire(g, new THREE.SphereGeometry(0.1, 12, 8).translate(fv[0] * sign, fv[1], fv[2]), 'vent');
-    addWire(g, new THREE.CylinderGeometry(0.045, 0.045, 0.25, 8).rotateZ(Math.PI / 2).translate((fv[0] + 0.2) * sign, fv[1], fv[2]), 'vent');
-    // NACA ram-air intake: between ribs 22 and 23, bottom of VST, then vent protector
+    const ventPts = [WP(R2 + 0.1, 0.40, 0.80), WP(4.5, 0.42, 0.80), WP(7.5, 0.44, 0.80), WP(R15, 0.46, 0.78),
+      WP(R22 - 0.3, 0.46, 0.75), WP(R22 + 0.5, 0.40, 0.50), WP(R26 - 0.6, 0.34, 0.1)];
+    pipe(g, ventPts, 'vent', sign, 0.052, 'ventLine');
+    const upTurn = WP(R2 + 0.1, 0.40, 0.80);
+    pipe(g, [upTurn, [upTurn[0], upTurn[1] - 0.12, upTurn[2]]], 'vent', sign, 0.038, 'ventLine');
+    // float vent valve (15/16QM, 17/18QM) inboard of Rib 15, inside upper wing skin (PDF p. 34-36)
+    const fv = WP(R15 - 0.25, 0.40, 0.45);
+    addWire(g, new THREE.SphereGeometry(0.072, 12, 8).translate(fv[0] * sign, fv[1], fv[2]), 'vent', 'floatVentValve');
+    addWire(g, new THREE.CylinderGeometry(0.038, 0.038, 0.22, 8).rotateZ(Math.PI / 2).translate((fv[0] + 0.16) * sign, fv[1], fv[2]), 'vent', 'floatVentValve');
+    // NACA ram-air intake & vent protector (48QM/49QM): between ribs 22 and 23, bottom of VST (PDF p. 38-40)
     const naca = wing((R22 + R23) / 2, 0.36, -1, 1.15);
-    addWire(g, new THREE.BoxGeometry(0.28, 0.05, 0.2).translate(naca[0] * sign, naca[1] - 0.02, naca[2]), 'vent');
-    pipe(g, [[naca[0], naca[1], naca[2]], [naca[0], naca[1] + 0.2, naca[2] - 0.02], WP(naca[0], 0.36, -0.55)], 'vent', sign, 0.04);
-    valve(g, V(naca[0] * sign, naca[1] + 0.12, naca[2] - 0.01), V(0, 1, 0), 0.05, 'burst');               // flame arrestor / ice protector
-    // VST over-pressure protector (burst disc)
-    const vo = WP(R23 + 0.2, 0.30, 0.0);
-    burstDisc(g, V(vo[0] * sign, vo[1], vo[2]), V(0, 0, 1), 0.1);
-    // outer -> inner over-pressure protector on outer face of rib 15
+    addWire(g, new THREE.BoxGeometry(0.28, 0.05, 0.2).translate(naca[0] * sign, naca[1] - 0.02, naca[2]), 'vent', 'nacaIntake');
+    pipe(g, [[naca[0], naca[1], naca[2]], [naca[0], naca[1] + 0.16, naca[2] - 0.02], WP(naca[0], 0.36, -0.45)], 'vent', sign, 0.036, 'nacaIntake');
+    valve(g, V(naca[0] * sign, naca[1] + 0.11, naca[2] - 0.01), V(0, 1, 0), 0.048, 'burst', 'nacaIntake');   // flame arrestor / ice protector
+    // VST over-pressure protector (46QM/47QM): bottom access panel 550CB/650CB near Rib 24 (PDF p. 40, 43, 45)
+    const vo = WP(R24, 0.35, -0.78);
+    burstDisc(g, V(vo[0] * sign, vo[1], vo[2]), V(0, -1, 0), 0.068, 'vstBurstDisc');
+    // Inner cell over-pressure protector (540PB/640PB): bottom access panel near Rib 13 (PDF p. 47-48)
+    const io = WP(R13, 0.38, -0.76);
+    burstDisc(g, V(io[0] * sign, io[1], io[2]), V(0, -1, 0), 0.072, 'innerBurstDisc');
+    // outer -> inner over-pressure protector (102QM/103QM) on outer face of Rib 15 (PDF p. 52-53)
     const oo = WP(R15 + 0.08, 0.46, -0.1);
-    burstDisc(g, V(oo[0] * sign, oo[1], oo[2]), V(1, 0, 0), 0.1);
+    burstDisc(g, V(oo[0] * sign, oo[1], oo[2]), V(1, 0, 0), 0.088, 'outerInnerBurstDisc');
 
-    /* ===== IDG recirculation: tap after LP valve -> FRV -> return through wing bottom (rib 7/8) -> holes either side of rib 16 -> PHV rib 17 ===== */
-    const rx = (ribX(7) + ribX(8)) / 2, ret = wing(rx, 0.30, -0.9);
+    /* ===== IDG recirculation: tap after LP valve -> FRV -> return through wing bottom (rib 7/8) -> holes either side of rib 16 -> PHV rib 17 (PDF p. 119-126) ===== */
+    const rx = (ribX(7) + ribX(8)) / 2, ret = wing(rx, 0.30, -0.70);
     const frv = [5.30, -2.05, 2.62];
-    pipe(g, [[5.66, -2.0, 2.28], [5.48, -2.05, 2.42], frv], 'recirc', sign, 0.03);                            // tap to IDG cooler
-    const rc = pipe(g, [frv, [5.30, -1.45, 2.55], [rx, ret[1] - 0.18, WP(rx, 0.12, -1)[2]],
-      [rx, ret[1] - 0.04, ret[2]], WP(rx + 1.2, 0.34, -0.9), WP(R15, 0.36, -0.9),
-      WP(R16 - 0.15, 0.36, -0.9), WP(R16 + 0.15, 0.36, -0.9), WP(R17 - 0.05, 0.36, -0.9)], 'recirc', sign, 0.03);
-    valve(g, V(frv[0] * sign, frv[1], frv[2]), V(0, 0, 1), 0.075, 'valve');                                   // fuel return valve (FRV)
-    checkValve(g, V(rx * sign, ret[1] - 0.12, WP(rx, 0.16, -1)[2]), V(0, 1, 0), 0.05);                         // check valve at wing entry
-    const ph = WP(R17 - 0.05, 0.36, -0.9);
-    valve(g, V(ph[0] * sign, ph[1], ph[2]), V(1, 0, 0), 0.07, 'valve');                                      // pressure holding valve (15.5 PSI)
+    pipe(g, [[5.66, -2.0, 2.28], [5.48, -2.05, 2.42], frv], 'recirc', sign, 0.03, 'recircLine');
+    pipe(g, [frv, [5.30, -1.45, 2.55], [rx, ret[1] - 0.18, WP(rx, 0.12, -1)[2]],
+      [rx, ret[1] - 0.04, ret[2]], WP(rx + 1.2, 0.34, -0.55), WP(R15, 0.36, -0.55),
+      WP(R16 - 0.15, 0.36, -0.55), WP(R16 + 0.15, 0.36, -0.55), WP(R17 + 0.06, 0.36, -0.50)], 'recirc', sign, 0.028, 'recircLine');
+    valve(g, V(frv[0] * sign, frv[1], frv[2]), V(0, 0, 1), 0.075, 'valve', 'idgFrv');                                      // fuel return valve (FRV)
+    checkValve(g, V(rx * sign, ret[1] - 0.12, WP(rx, 0.16, -1)[2]), V(0, 1, 0), 0.048, 'idgCheckValve');                 // check valve 122QM/123QM at wing entry (Rib 7/8)
+    const ph = WP(R17 + 0.06, 0.36, -0.50);
+    valve(g, V(ph[0] * sign, ph[1], ph[2]), V(1, 0, 0), 0.055, 'valve', 'idgPhv');                                        // pressure holding valve 124QM/125QM (outboard face Rib 17, 15.5 PSI)
 
-    /* ===== drain valves (8 total): CT x2, inner cell, outer cell, VST (per side) ===== */
-    const di = WP(4.6, 0.38, -1.0), dout = WP(ribX(18.5), 0.40, -1.0), dvs = WP(ribX(24.5), 0.38, -1.0);
-    for (const d of [di, dout, dvs]) smallDrain(g, d[0] * sign, d[1] - 0.02, d[2]);
-    const dc = WP(0.55, 0.45, -1.0);
-    smallDrain(g, dc[0] * sign, dc[1] - 0.02, dc[2]);
+    /* ===== drain valves (8 total): lowest (inboard) point of each tank/cell (PDF p. 11-13) ===== */
+    const di = WP(R2 + 0.20, 0.38, -1.0), dout = WP(R15 + 0.20, 0.40, -1.0), dvs = WP(R22 + 0.20, 0.38, -1.0);
+    for (const d of [di, dout, dvs]) smallDrain(g, d[0] * sign, d[1] - 0.02, d[2], 'drainValve');
+    smallDrain(g, 0.55 * sign, CT.yBot, ctZ(0.50), 'drainValve');   // CT direct drain valve at lowest point (PDF p. 11-13)
 
-    /* ===== over-pressure / pressure relief on rib 1 ===== */
-    const r1 = WP(R1 + 0.02, 0.36, 0.2);
-    if (sign === 1) valve(g, V(r1[0], r1[1], r1[2]), V(1, 0, 0), 0.075, 'valve');                              // CT pressure relief valve -> RH inner cell
-    else burstDisc(g, V(-r1[0], r1[1], r1[2]), V(1, 0, 0), 0.1);                                              // CT over-pressure protector on LH rib 1
+    /* ===== over-pressure / pressure relief on Rib 1 ===== */
+    const r1Pt = ctPt(CT.xHalf - 0.02, 0.48, 0.62);
+    if (sign === 1) valve(g, V(r1Pt[0], r1Pt[1], r1Pt[2]), V(1, 0, 0), 0.075, 'valve', 'ctReliefValve');   // CT pressure relief valve 97QM -> RH inner cell (PDF p. 28, 148-149)
+    else burstDisc(g, V(-r1Pt[0], r1Pt[1], r1Pt[2]), V(1, 0, 0), 0.1, 'ctBurstDisc');                      // CT over-pressure protector 96QM on LH Rib 1 (PDF p. 29, 49-51)
 
-    /* ===== refuel / defuel coupling: RH wing only, fwd face of front spar, rib 14-15 ===== */
+    /* ===== refuel / defuel coupling (40QM): RH wing only, fwd face of front spar, Rib 14-15 (PDF p. 132-133) ===== */
     if (sign === 1) {
-      const xc = (ribX(14) + R15) / 2;
+      const xc = (R14 + R15) / 2;
       const a = WP(xc, RC, RF), b = WP(xc, C_FS - 0.04, RF - 0.05), cap = WP(xc, C_FS - 0.12, RF - 0.1);
-      pipe(g, [a, b, cap], 'refuel', 1, 0.045);
-      addWire(g, new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12).rotateX(Math.PI / 2).translate(cap[0], cap[1], cap[2] + 0.05), 'valve');
-      addWire(g, new THREE.TorusGeometry(0.085, 0.016, 5, 14).translate(cap[0], cap[1], cap[2] + 0.13), 'valve');
+      pipe(g, [a, b, cap], 'refuel', 1, 0.045, 'refuelCoupling');
+      addWire(g, new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12).rotateX(Math.PI / 2).translate(cap[0], cap[1], cap[2] + 0.05), 'valve', 'refuelCoupling');
+      addWire(g, new THREE.TorusGeometry(0.085, 0.016, 5, 14).translate(cap[0], cap[1], cap[2] + 0.13), 'valve', 'refuelCoupling');
     }
+
+    /* ===== overwing gravity refuel cap (42QM/43QM, cap 44QM/45QM): top skin outer cell, Rib 19-20 (PDF p. 17, 131, 135) ===== */
+    const gcX = (ribX(19) + ribX(20)) / 2;
+    const gc = wing(gcX, 0.28, 1.0, 1.0);
+    addWire(g, new THREE.CylinderGeometry(0.095, 0.095, 0.04, 14).translate(gc[0] * sign, gc[1] - 0.01, gc[2]), 'refuel', 'gravityRefuelCap');
+    addWire(g, new THREE.TorusGeometry(0.095, 0.014, 5, 14).rotateX(Math.PI / 2).translate(gc[0] * sign, gc[1] + 0.01, gc[2]), 'valve', 'gravityRefuelCap');
   }
 
-  /* ===== common feed line across CWB rear spar: crossfeed valve at centre ===== */
-  pipe(g, [[-0.9, GAL_Y, GAL_Z], [-0.45, GAL_Y, GAL_Z], [0, GAL_Y, GAL_Z], [0.45, GAL_Y, GAL_Z], [0.9, GAL_Y, GAL_Z]], 'feed', 1, 0.05);
-  valve(g, V(0, GAL_Y, GAL_Z), V(1, 0, 0), 0.13, 'valve');                                                   // crossfeed valve (spherical plug)
+  /* ===== common feed line across CWB rear spar: crossfeed valve (10QM) at centre ===== */
+  pipe(g, [[-1.15, GAL_Y, GAL_Z], [-0.55, GAL_Y, GAL_Z], [0, GAL_Y, GAL_Z], [0.55, GAL_Y, GAL_Z], [1.15, GAL_Y, GAL_Z]], 'feed', 1, 0.05, 'feedLine');
+  valve(g, V(0, GAL_Y, GAL_Z), V(1, 0, 0), 0.13, 'valve', 'crossfeedValve');                                 // crossfeed valve (spherical plug, FR42)
 
-  /* ===== defuel / transfer valve: RHS of crossfeed valve, links feed line and refuel/defuel line ===== */
-  const dt = pipe(g, [[0.55, GAL_Y, GAL_Z], [0.55, (GAL_Y + REF_Y) / 2, (GAL_Z + REF_Z) / 2], [0.55, REF_Y, REF_Z]], 'refuel', 1, 0.04);
-  valve(g, dt.getPointAt(0.5), dt.getTangentAt(0.5), 0.095, 'valve');
+  /* ===== defuel / transfer valve (11QM): RHS of crossfeed valve, links feed line and refuel/defuel line ===== */
+  const dt = pipe(g, [[0.55, GAL_Y, GAL_Z], [0.55, (GAL_Y + REF_Y) / 2, (GAL_Z + REF_Z) / 2], [0.55, REF_Y, REF_Z]], 'refuel', 1, 0.04, 'refuelLine');
+  valve(g, dt.getPointAt(0.5), dt.getTangentAt(0.5), 0.095, 'valve', 'defuelXfrValve');
 
-  /* ===== centre-tank refuel valve: CWB rear spar RHS ===== */
-  refuelValve(g, new THREE.CatmullRomCurve3([V(0.75, REF_Y, REF_Z), V(1.25, REF_Y, REF_Z)]), [1.0, REF_Y, REF_Z], 0.22);
-  const ctd = wing(0.8, 0.30, -0.4);
-  pipe(g, [[1.0, REF_Y, REF_Z], [1.0, (REF_Y + ctd[1]) / 2, (REF_Z + ctd[2]) / 2], [ctd[0], ctd[1] + 0.05, ctd[2]]], 'refuel', 1, 0.03);
-  diffuser(g, 0.8, ctd[1], ctd[2], 1);
+  /* ===== centre-tank refuel valve (10QU): CWB rear spar RHS ===== */
+  refuelValve(g, new THREE.CatmullRomCurve3([V(0.75, REF_Y, REF_Z), V(1.25, REF_Y, REF_Z)]), [1.0, REF_Y, REF_Z], 0.12, 'ctRefuelValve');
+  const ctd = ctPt(1.08, 0.38, 0.55);
+  pipe(g, [[1.0, REF_Y, REF_Z], [1.0, (REF_Y + ctd[1]) / 2, (REF_Z + ctd[2]) / 2], [ctd[0], ctd[1], ctd[2]]], 'refuel', 1, 0.03, 'refuelLine');
+  diffuser(g, ctd[0], ctd[1], ctd[2], 1, 'refuelDiffuser');
 
-  /* ===== APU feed: tapped LEFT of the crossfeed valve -> APU pump (CWB rear spar) -> APU LP valve -> tail ===== */
-  const apuP = [-0.50, GAL_Y - 0.30, GAL_Z - 0.40];
-  pipe(g, [[-0.50, GAL_Y, GAL_Z], [-0.50, GAL_Y - 0.12, GAL_Z - 0.18], [-0.50, GAL_Y - 0.2, apuP[2]]], 'feed', 1, 0.035);
-  pump(g, apuP[0], apuP[1], apuP[2], 1, 0.55, 0);
+  /* ===== centre-tank 1.5" vent line: middle of CT -> check valve 93QM (LH Rib 1) -> LH Rib 22 VST (PDF p. 26-29) ===== */
+  const ctVent = pipe(g, [
+    [0.0, CT.yTop - 0.18, ctZ(0.60)],
+    [0.0, CT.yTop - 0.08, ctZ(0.55)],
+    [-0.95, CT.yTop - 0.08, ctZ(0.55)],
+    [-CT.xHalf, CT.yTop - 0.12, ctZ(0.55)],
+    [-R2, WP(R2, 0.45, 0.72)[1], WP(R2, 0.45, 0.72)[2]],
+    [-R10, WP(R10, 0.46, 0.70)[1], WP(R10, 0.46, 0.70)[2]],
+    [-R15, WP(R15, 0.46, 0.68)[1], WP(R15, 0.46, 0.68)[2]],
+    [-R22, WP(R22, 0.44, 0.62)[1], WP(R22, 0.44, 0.62)[2]],
+  ], 'vent', 1, 0.032, 'ctVentLine');
+  const cv93 = onCurve(ctVent, V(-CT.xHalf - 0.05, CT.yTop - 0.12, ctZ(0.55)));
+  checkValve(g, cv93.p, cv93.tan, 0.048, 'ctVentCheckValve');                                                // check valve 93QM near LH Rib 1 (PDF p. 27, 29)
+
+  /* ===== APU feed: tapped LEFT of the crossfeed valve -> APU pump (4QC/90M, CWB rear spar) -> APU LP valve (3QF/14QM, aft face FR42) -> tail ===== */
+  const apuS = 0.55;
+  const apuP = [-0.46, CT.yBot + 0.245 * apuS, CT.zRear0 + 0.12];
+  pipe(g, [[-0.46, GAL_Y, GAL_Z], [-0.46, GAL_Y - 0.08, (GAL_Z + apuP[2]) / 2], [-0.46, apuP[1] + 0.14, apuP[2]]], 'feed', 1, 0.035, 'feedLine');
+  pump(g, apuP[0], apuP[1], apuP[2], 1, apuS, 0, 'pump', 'apuPump');
+  const apuLpZ = CT.zRear0 - 0.11;
   const apu = pipe(g, [
-    [-0.46, GAL_Y - 0.42, apuP[2] - 0.05], [-0.30, GAL_Y - 0.55, GAL_Z - 1.0], [-0.12, -1.75, -1.8],
+    [-0.46, apuP[1] - 0.04, CT.zRear0], [-0.46, apuP[1] - 0.06, apuLpZ], [-0.30, apuP[1] - 0.18, CT.zRear0 - 0.55], [-0.12, -1.75, -1.8],
     [0, -1.78, -4.5], [0, -1.75, -8.0], [0, -1.62, -11.5], [0, -1.25, -13.6],
     [0, -0.60, -14.8], [0, 0.00, -15.7], [0, 0.26, -16.45],
-  ], 'feed', 1, 0.04);
-  valveOn(g, apu, [-0.30, GAL_Y - 0.55, GAL_Z - 1.0], 0.085, 'valve');                                        // APU LP fire shut-off valve (CWB rear spar, downstream of pump)
+  ], 'feed', 1, 0.04, 'feedLine');
+  valveOn(g, apu, [-0.46, apuP[1] - 0.06, apuLpZ], 0.085, 'valve', 'apuLpValve');                           // APU LP fire shut-off valve (mounted on FR42 rear spar, PDF p. 96, 98)
 
   return g;
 }

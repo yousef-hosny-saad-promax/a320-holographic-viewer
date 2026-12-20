@@ -1,7 +1,17 @@
-// Hover / click picking with a floating label and leader line. Raycasts are throttled to ~12 Hz.
+// Hover / click picking with a floating label and leader line.
+// Prioritises internal fuel/machinery systems inside transparent glass/X-ray views.
 import * as THREE from 'three';
 import { pickables } from '../core/registry.js';
 import { setPartHighlight } from '../materials/look.js';
+import { PARTS } from '../data/parts.js';
+
+const PRIORITY_1 = new Set(['fuelSys', 'coreMach', 'cables']);
+const PRIORITY_2 = new Set(['coreSolid']);
+
+function labelFor(part) {
+  if (!part) return '';
+  return PARTS[part]?.title?.toUpperCase() ?? part.replace(/([A-Z])/g, ' $1').toUpperCase().trim();
+}
 
 export class Picker {
   constructor({ dom, camera, info, label, leader }) {
@@ -46,6 +56,7 @@ export class Picker {
   setActive(cats) {
     this.active = cats;
     if (this.selected && !this.visible(this.selected)) this.deselect();
+    if (this.hovered && !this.visible(this.hovered)) this.clearHover();
   }
 
   visible(o) {
@@ -54,7 +65,7 @@ export class Picker {
   }
 
   clearHover() {
-    if (this.hovered) setPartHighlight(null);
+    if (this.hovered) setPartHighlight(this.selected?.userData.part ?? null);
     this.hovered = null;
     this.hasPoint = false;
     this.label.classList.remove('on');
@@ -73,28 +84,41 @@ export class Picker {
     this.selected = null;
     setPartHighlight(this.hovered?.userData.part ?? null);
     this.info.clear();
+    if (this.hovered) this.info.show(this.hovered.userData.part, false);
   }
 
   update(dt) {
     if (!this.inside || this.isDragging()) return;
     this.acc += dt;
-    if (this.acc >= 0.08) {
+    if (this.acc >= 0.045) {
       this.acc = 0;
       this.cast();
     }
     this.place();
   }
 
+  pickFirst(list) {
+    if (!list.length) return null;
+    return this.ray.intersectObjects(list, false)[0] ?? null;
+  }
+
   cast() {
     this.ray.setFromCamera(this.ndc, this.camera);
-    const list = pickables.filter((o) => this.visible(o));
-    const hit = this.ray.intersectObjects(list, false)[0];
+    const vis = pickables.filter((o) => this.visible(o));
+
+    // Raycast through outer glass/tank skins so internal fuel pumps, valves, and lines pick cleanly.
+    const tier1 = vis.filter((o) => PRIORITY_1.has(o.userData.cat));
+    const tier2 = vis.filter((o) => PRIORITY_2.has(o.userData.cat));
+    const tier3 = vis.filter((o) => !PRIORITY_1.has(o.userData.cat) && !PRIORITY_2.has(o.userData.cat));
+
+    const hit = this.pickFirst(tier1) ?? this.pickFirst(tier2) ?? this.pickFirst(tier3);
     const obj = hit?.object ?? null;
+
     if (obj !== this.hovered) {
       this.hovered = obj;
       setPartHighlight(obj ? obj.userData.part : this.selected?.userData.part ?? null);
       if (obj) {
-        this.label.textContent = (obj.userData.part ?? '').replace(/([A-Z])/g, ' $1').toUpperCase().trim();
+        this.label.textContent = labelFor(obj.userData.part);
         this.label.classList.add('on');
         this.leader.classList.add('on');
         this.dom.style.cursor = 'crosshair';

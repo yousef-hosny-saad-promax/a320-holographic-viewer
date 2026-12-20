@@ -38,8 +38,22 @@ export class Environments {
     this.iblSky = null;
 
     this.current = 'hangar';
+    this.glassFloor = false;
     this.setShadowSize(q.shadow);
     this.set('hangar');
+  }
+
+  setGlassFloor(on) {
+    this.glassFloor = !!on;
+    this.applyFloorVisibility();
+    if (this.current === 'hangar') {
+      this.scene.fog = this.glassFloor ? null : new THREE.FogExp2(0x02050a, 0.0045);
+    }
+  }
+
+  applyFloorVisibility() {
+    if (this.hangar?.userData.floor) this.hangar.userData.floor.visible = !this.glassFloor;
+    if (this.studio?.userData.floor) this.studio.userData.floor.visible = !this.glassFloor;
   }
 
   setShadowSize(n) {
@@ -78,7 +92,7 @@ export class Environments {
 
     if (env === 'hangar') {
       sc.background = new THREE.Color(0x02050a);
-      sc.fog = new THREE.FogExp2(0x02050a, 0.0045);
+      sc.fog = this.glassFloor ? null : new THREE.FogExp2(0x02050a, 0.0045);
       sc.environment = this.iblHangar;
       sc.environmentIntensity = 0.95;
       this.sun.color.set(0xcfe0ff);
@@ -105,6 +119,7 @@ export class Environments {
       this.applySun();
     }
     this.sun.target.position.set(0, -1, 0);
+    this.applyFloorVisibility();
   }
 
   applySun() {

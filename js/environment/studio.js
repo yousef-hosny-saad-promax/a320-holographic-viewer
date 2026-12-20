@@ -13,6 +13,7 @@ export function buildStudio() {
   floor.position.y = DIM.groundY - 0.35;
   floor.receiveShadow = true;
   g.add(floor);
+  g.userData.floor = floor;
   g.userData.env = 'studio';
   return g;
 }

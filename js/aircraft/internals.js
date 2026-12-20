@@ -1,7 +1,7 @@
 // Internal systems shown in X-ray / holo modes: hydraulic and wiring runs, wing + centre fuel tanks,
 // avionics racks and the APU.
 import * as THREE from 'three';
-import { reg } from '../core/registry.js';
+import { reg, pickables } from '../core/registry.js';
 import { loft } from '../geometry/loft.js';
 import { WING } from './dims.js';
 import { buildCenterTank } from './centerTank.js';
@@ -51,7 +51,7 @@ export function buildInternals(root, q) {
   const st = [];
   const N = 7;
   for (let i = 0; i < N; i++) {
-    const x = THREE.MathUtils.lerp(2.3, 14.6, i / (N - 1));
+    const x = THREE.MathUtils.lerp(2.1, 13.2, i / (N - 1));
     const ch = WING.chord(x);
     st.push({
       o: V(x, WING.y(x) - 0.01, WING.le(x) - ch * 0.17),
@@ -67,8 +67,9 @@ export function buildInternals(root, q) {
     g.scale.x = s;
     root.add(g);
     const mesh = new THREE.Mesh(wingTank, s < 0 ? tank.clone() : tank);
-    mesh.userData.part = 'fuel';
+    mesh.userData.part = 'wingTank';
     reg('coreSolid', mesh);
+    pickables.push(mesh);
     g.add(mesh);
   }
 
