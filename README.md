@@ -1,116 +1,91 @@
-# A320 Holographic Viewer (light build)
+# A320 Holographic Viewer
 
-A procedural Airbus A320 in a holographic technical viewer. No build step: static ES modules and
-three.js loaded from a CDN import map. Open `index.html` from any static server.
+An interactive procedural Airbus A320 in a holographic technical viewer with ATA 28 fuel system modeling, a live hover-to-inspect technical panel, six render modes (including a floorless Glass view), and scripted camera tours. Built with static ES modules and Three.js loaded from a CDN import map—no bundler or build step required.
 
-## Performance profile
+## Running Locally
 
-This build is a deliberate rewrite of the earlier viewer for low-end and integrated GPUs:
+```bash
+npm install
+npm start
+```
 
-- **No post-processing.** The dual-composer selective bloom, GTAO, depth of field, grain and
-  chromatic-aberration passes are gone. One forward render per frame.
-- **Default quality `Medium`** — DPR capped at 1.0, 40 fps cap, 1024 shadow map, 60 cloud puffs,
-  1024×2048 livery texture, reduced fuselage/loft tessellation.
-- `MeshStandardMaterial` instead of `MeshPhysicalMaterial` (no clearcoat or transmission).
-- No rectangle area lights and no lens flare; emissive strips plus a sun/hemisphere pair carry the light.
-- Procedural textures are generated at quality-dependent sizes and re-generated only when quality changes.
-- IBL is baked once per environment, and the studio/sky environments are built lazily on first use.
-- Sky uses a 3-octave fbm cloud shader with a two-step sun march; no volumetric passes.
-- Frame loop is capped per quality preset and pauses when the tab is hidden.
+`server.js` serves the static viewer on `http://localhost:3000`. Use `npm run lint` to syntax-check `server.js` and all modules under `js/`.
 
-Quality presets: `Low` (no shadows, DPR 0.85, 30 fps), `Medium` (default), `High`, `Ultra`.
+## Render Modes
+
+Switch modes with keys `1`–`6`, the bottom HUD bar, or deep-link directly via `?mode=1..6`:
+
+| Key | Mode | Default Env | Description |
+| --- | --- | --- | --- |
+| `1` | Photoreal | Hangar | Lit procedural airframe and livery |
+| `2` | Holo Wire | Hangar | Holographic wireframe with internal systems and optional heat core |
+| `3` | X-Ray | Hangar | Translucent wireframe over solid internal tanks, cabin, heat core, and runs |
+| `4` | Cabin Tunnel | Studio | Interior view of the 28-row cabin and overhead bins |
+| `5` | Cinematic | Sky | Sunset sky environment with procedural clouds and engine contrails |
+| `6` | Glass | Hangar (floorless) | Clear shell over detailed ATA 28 fuel hardware, engine internals, and runs |
+
+In **Glass (`6`)** mode, the hangar floor, aircraft platform, edge strips, hazard brackets, floor-plane grid lines, and scene fog are hidden so you can orbit underneath the aircraft to inspect belly and lower-wing components unobstructed.
 
 ## Features
 
-- Five render modes with a scan-plane wipe transition: Photoreal, Holo Wire, X-Ray, Cabin Tunnel, Cinematic.
-- Procedural aircraft: lofted fuselage with frames, stringers, windows and doors; wings with sharklets;
-  fin and horizontal stabilisers; CFM56-style engines with fan discs; landing gear; systems and cabin internals.
-- Hover/click picking with a leader line and a component spec sheet.
-- Scripted camera tours (engine, wing, cabin, orbit) and an explode slider.
-- Environments: hangar with live production dashboards, black studio, cinematic sunset sky with
-  clouds and engine contrails.
-- Settings panel: wire density, line width, glow, explode, time of day, engine heat, flicker, quality.
-- Optional GLB import (drag and drop, or press `U`).
-- **Phase 2 structural layers:** a parts database and one module per component, 86 components
-  across 133 layers (left/right instances are separate layers), browsable from a categorised
-  side menu.
+- **Procedural A320 Airframe**: lofted fuselage with frames, stringers, windows, and doors; swept supercritical wings with sharklets; vertical fin and horizontal stabiliser; CFM56-5B-style turbofans with internal discs; nose and main landing gear; cabin interior; tail-cone APU.
+- **ATA 28 Fuel System (Glass View)**: full rib-referenced fuel architecture calibrated against official Airbus A320 Airframe Fuel System manual data (`STA` mm anchors from Rib 1 to Rib 26):
+  - **Center Tank**: rectangular flat-walled CWB integral tank (`FR36–FR42`, `Rib 1 L–R`, `8,411.6 L` gross hull vs `6,476 kg` usable + 2% thermal expansion at JET A1 SG `0.785`), internal rib webs with cutouts, spanwise stringers, `FR40/FR41` frame ties, and two triangular wheel-well access panels.
+  - **Wing Tanks & Vent Surge Tanks**: inner cells (`Rib 1–15`), outer cells (`Rib 15–22`), sealed collector boxes (`Rib 1–2`), and vent surge tanks (`Rib 22–26`, `50 USG / 190 L` each).
+  - **Pumps & Distribution**: 4 wing booster pumps in collector boxes, 2 CT booster pumps on the CWB floor, integral sequence/check valves, suction feed valves, air release valves, 6 rear-spar pump pressure switches (`23/24/27/28/39/40QA`), APU fuel pump (`4QC/90M`), APU LP valve (`3QF/14QM`), engine LP fire shut-off valves (`12/13QM`), crossfeed valve (`10QM`), defuel/transfer valve (`11QM`), and 4 inter-cell transfer valves (`27–30QM`).
+  - **Scavenge, Refuel, Venting & Protection**: 6 passive venturi jet pumps (`89/90QM`, `66–69QM`), RH pressure refuel coupling (`40QM`), wing/CT refuel valves (`7/8/10QU`) with outlet diffusers, overwing gravity refuel caps (`42/43QM`), refuel drain (`31/32QM`) & air inlet valves, wing/CT vent lines with `93QM` check valve, float vent valves (`15–18QM`), NACA intakes & vent protectors (`48/49QM`), over-pressure burst discs (`46/47QM`, `540/640PB`, `102/103QM`, `96QM`), CT relief valve (`97QM`), IDG recirculation loop (`FRV`, `122/123QM`, `124/125QM`), and 8 lowest-point water drain valves.
+- **Live Technical Inspector (Right Panel)**: replaces the former layers menu with a docked inspector panel. Hover any component in 3D to see its ATA chapter, FIN, subsystem badge, summary, ratings/pressures/power buses, locations, and AMM notes; click to pin and press `Esc` or click `UNPIN` to release. Raycasting prioritizes internal systems (`fuelSys`, `coreMach`, `cables`, then `coreSolid`) so you can pick pumps, valves, pipes, and tanks straight through the glass skin.
+- **Camera Tours**: scripted `orbit`, `engine`, `apu`, `wing`, and `cabin` paths.
+- **Environments & Settings**: hangar with live dashboards, black studio, and sunset sky with procedural clouds; controls for wire density, line width, glow, explode offset, time of day, engine heat core, flicker, and quality.
+- **Optional GLB Import**: drag and drop a `.glb`/`.gltf` file or press `U`.
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
-| `1`–`5` | Switch render mode |
-| Drag / wheel | Orbit / zoom |
+| `1`–`6` | Switch render mode (`6` = floorless Glass view) |
+| Drag / wheel | Orbit (including underneath the aircraft) / zoom |
+| Hover | Inspect component in the right-hand Tech Inspector and highlight it in 3D |
+| Click | Pin the hovered component's specs (click empty space to unpin) |
+| `Esc` | Release the pinned component |
 | `R` | Reset the camera for the current mode |
 | `H` | Toggle the engine heat core |
-| `Esc` | Clear the selected component |
-| `U` | Import a `.glb` model |
-| `L` | Collapse or expand the layer menu |
-| Drag and drop | Import a `.glb` model |
+| `U` / Drag & drop | Import a `.glb`/`.gltf` model |
 
-## Structure
+## Performance Profile
 
-```
-index.html            import map, HUD skeleton
-css/                  base, hud, panel, layers, info styles
-js/main.js            application wiring and frame tick
-js/config/            settings, quality presets
-js/core/              uniforms, category registry, renderer, resize, frame loop
+Built for smooth playback on integrated GPUs with a single forward render pass per frame (no post-processing bloom/AO/DoF), `MeshStandardMaterial` surfaces, lazily initialized studio/sky environments, baked IBL per environment, a 3-octave fbm sky cloud shader, and a frame cap that pauses when the tab is hidden.
+
+| Preset | DPR Cap | FPS Cap | Shadow Map | Clouds |
+| --- | --- | --- | --- | --- |
+| Low | `0.85` | `30` | Off | `36` |
+| **Medium** *(default)* | `1.0` | `40` | `1024` | `60` |
+| High | `1.5` | `60` | `1536` | `96` |
+| Ultra | `2.0` | `60` | `2048` | `140` |
+
+## Project Structure
+
+```text
+server.js             Express static server (port 3000)
+index.html            import map, HUD layout, Tech Inspector container
+css/                  base, hud, panel, info styles (layers.css unused)
+js/main.js            application wiring, render modes, floor toggling, input handling
+js/config/            runtime settings and quality presets
+js/core/              uniforms, category registry, pickables, renderer, resize, frame loop
 js/geometry/          airfoil, loft, mirror, grid lines, barycentric, shapes
-js/shaders/           holo wire, heat, sky, cloud, particles, wipe (GLSL strings)
-js/materials/         one module per material family, plus the shared look controller
-js/livery/            palette, fuselage and fin liveries (canvas textures)
-js/aircraft/          dimensions and one builder per airframe feature
-js/environment/       hangar, studio, sky, IBL bake, dashboards, environment manager
-js/modes/             mode categories and the wipe transition manager
-js/camera/            orbit controls, camera tween, presets and tours
-js/ui/                hud, settings panel, picking, info panel, status bar, loader
-js/data/parts.js      component spec sheet content
-js/data/partsDb.js    Phase 2 parts database (identity, category, sides, dimensions, material)
-js/parts/<category>/  one geometry module per component, 86 files
-js/layers/            layer manager: one group per part side, lazily built per module
-js/ui/layerPanel.js   categorised layer menu with a dropdown per category
-js/loaders/glb.js     optional GLB import
+js/shaders/           holo wire, laser wire, heat, sky, cloud, particles, wipe (GLSL)
+js/materials/         material families and shared highlight/look controller
+js/livery/            palette and procedural fuselage/fin canvas textures
+js/aircraft/          airframe builders: fuselage, wing, fin, hStab, engine, engineInternals,
+                      landingGear, pylon, cabin, windows, skin, internals, centerTank,
+                      fuelSystem, apu, dust, dims
+js/environment/       hangar (separable floorGroup), studio, sky, IBL bake, dashboards
+js/modes/             mode category definitions and wipe transition manager
+js/camera/            damped orbit controls, tweening, presets, and scripted tours
+js/ui/                hud, settings panel, prioritized 3D picker, deep-tech info panel,
+                      status bar, loader
+js/data/parts.js      ATA 28 fuel system and airframe technical specs database
+js/loaders/glb.js     optional GLB/GLTF import
 ```
 
-## Phase 2 — structural breakdown
-
-The airframe is being rebuilt as an engineering-accurate assembly, one component at a time.
-Everything is driven by `js/data/partsDb.js`:
-
-```js
-{ id: 'fus.radome', name: 'Radome', code: 'FUS-01', cat: 'fuselage', file: 'radome',
-  sides: ['C'], structure: 'secondary',
-  size: [1.90, 1.85, 1.50], pos: [0, 0.10, 17.90],
-  material: 'GFRP / quartz laminate', note: '…' }
-```
-
-- `size` is the nominal envelope `[width x, height y, length z]` in metres; `pos` is its centre
-  on the model datum (+Z nose, +Y up, origin on the fuselage centre line at mid-length).
-  Side `L` layers mirror across `x = 0`.
-- `structure` follows the primary/secondary classification of the structure breakdown figure.
-- Values are nominal envelopes read off the procedural airframe datum; each is replaced with
-  type-design/SRM values as its geometry module is built.
-
-### Layer categories
-
-| Category | Prefix | Scope |
-| --- | --- | --- |
-| Frame | `FRM` | Primary structure: frames, stringers, spars, ribs, skin panels |
-| Fuselage | `FUS` | Shells, fairings and doors |
-| Wings | `WNG` | Leading and trailing edge devices, tip |
-| Engines | `ENG` | Inlet, fan, reverser, core modules, pylon |
-| Landing Gears | `GER` | Nose and main gear assemblies and doors |
-| Empennage | `EMP` | Fin, rudder, stabilisers, elevators, dorsal fin |
-| Systems | `SYS` | Fuel, hydraulics, electrics, ECS |
-| Interior | `INT` | Cabin, monuments and flight deck |
-
-Each component has its own module, e.g. `js/parts/engines/fan-blades.js`, exporting `id` and
-`build(ctx)`. `build` returns `null` while the geometry is still to be modelled, so the layer
-bookkeeping works identically before and after a part is modelled. The layer manager imports a
-module only when its layer is first selected, so 133 empty layers cost almost nothing at runtime.
-
-Selecting a layer in the side menu shows its dimensions, material and structure class, draws its
-envelope in the scene, and offers `FOCUS LAYER` to fly the camera to it.
-
-Every feature lives in its own module; nothing is bundled or transpiled.
+> Note: `js/layers/`, `js/ui/layerPanel.js`, `css/layers.css`, `js/parts/`, and `js/data/partsDb.js` remain on disk from the earlier Phase 2 layers prototype and are no longer loaded by the app.
